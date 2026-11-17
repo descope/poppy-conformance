@@ -1,0 +1,70 @@
+{
+  "name": "@descope/poppy-conformance",
+  "version": "0.0.0",
+  "description": "Conformance tests for the Personal Agent Protocol (Poppy): a strict mock Company that holds a Personal Agent in any language to the spec, and a checker that walks a real Company's discovery chain.",
+  "keywords": [
+    "conformance",
+    "personal-agent",
+    "personal-agent-protocol",
+    "poppy",
+    "testing"
+  ],
+  "homepage": "https://github.com/descope/poppy-conformance#readme",
+  "bugs": {
+    "url": "https://github.com/descope/poppy-conformance/issues"
+  },
+  "license": "Apache-2.0",
+  "author": "Descope",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/descope/poppy-conformance.git"
+  },
+  "bin": {
+    "poppy-conformance": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./harness": {
+      "types": "./dist/harness.d.ts",
+      "default": "./dist/harness.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "vitest run",
+    "conformance": "node src/cli.ts agent --command \"node examples/conformance-agent.ts\""
+  },
+  "dependencies": {
+    "@peculiar/x509": "3.1.0",
+    "reflect-metadata": "0.2.2"
+  },
+  "devDependencies": {
+    "@descope/poppy": "file:vendor/descope-poppy-7d8c479.tgz",
+    "@types/node": "24.19.2",
+    "@vitest/coverage-v8": "5.0.5",
+    "oxfmt": "0.74.0",
+    "oxlint": "1.89.0",
+    "typescript": "7.0.2",
+    "vitest": "5.0.5"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@11.28.8"
+}
