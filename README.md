@@ -185,7 +185,7 @@ Not covered yet: Device and Mediated Sign-In, browser join, streaming, task cove
 
 ## Integrating with your SDK
 
-1. **Write an everything-agent.** A small program that reads `POPPY_CONFORMANCE_CONTEXT` and carries out each step with your SDK's public API. This SDK's is [`examples/conformance-agent.ts`](../../examples/conformance-agent.ts), about a hundred lines. A test identity is in the context, so your agent doesn't need a published one.
+1. **Write an everything-agent.** A small program that reads `POPPY_CONFORMANCE_CONTEXT` and carries out each step with your SDK's public API. The reference one, built on `@descope/poppy`, is [`examples/conformance-agent.ts`](examples/conformance-agent.ts), about a hundred lines. A test identity is in the context, so your agent doesn't need a published one.
 2. **Make sure your HTTP client uses the proxy and CA.** Python's `requests` and `httpx`, Go's `net/http`, and curl read the variables above by default. Node's `fetch` needs Node 22.21 or 24.5 and later, and reads them with `NODE_USE_ENV_PROXY=1`, which the harness sets.
 3. **Run it, and baseline what fails.** Commit the baseline, and run the suite in CI with the GitHub Action. Remove entries as you fix them. The run fails when you forget.
 

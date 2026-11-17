@@ -10,9 +10,8 @@ permissions:
 jobs:
   release-please:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
+    # No job-level grants: release-please writes with the GitHub App token below, not with
+    # GITHUB_TOKEN, so the workflow's contents: read is all this job needs.
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
     steps:
