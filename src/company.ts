@@ -202,35 +202,125 @@ interface ApprovalMember {
   value: string;
 }
 
-/**
- * `key=value`, where a String is quoted and an Integer is bare. The value is taken whole and trimmed
- * rather than matched character by character, because a String may hold spaces: `input_type` is "a
- * short string" of the agent's choosing (Operations 6), and rejecting one with a space in it would
- * fail an agent that broke no rule.
- */
-const APPROVAL_MEMBER = /^\s*([a-z*][a-z0-9_.*-]*)=(.+)$/;
-const APPROVAL_STRING = /^"[^"]*"$/;
-const APPROVAL_INTEGER = /^-?\d{1,15}$/;
+/* RFC 9651 section 4.2. Sticky, so each one matches at the cursor and moves it on. */
+const SF_KEY = /[a-z*][a-z0-9_\-.*]*/y;
+/** `sf-integer = ["-"] 1*15DIGIT`, and a Decimal is the same with a fraction, which is not an Integer. */
+const SF_NUMBER = /-?\d{1,15}(\.\d{1,3})?/y;
+/** `sf-token = ( ALPHA / "*" ) *( tchar / ":" / "/" )`. A Token is not a String (3.3.3, 3.3.4). */
+const SF_TOKEN = /[A-Za-z*][A-Za-z0-9!#$%&'*+\-.^_`|~:/]*/y;
+const SF_BYTES = /:[A-Za-z0-9+/=]*:/y;
+const SF_BOOLEAN = /\?[01]/y;
+/** `@` and an Integer (3.3.7); `%` and a String of percent-encoded UTF-8 (3.3.8). */
+const SF_DATE = /@-?\d{1,15}/y;
+const SF_DISPLAY = /%"(?:[\x20-\x21\x23-\x7E]|%[0-9a-f]{2})*"/y;
 
 /**
  * Parses `Poppy-Approval` as an RFC 9651 Dictionary (Operations 6), or returns undefined when it isn't
- * one. Splitting on commas first keeps this to one pass per member: the members this extension defines
- * are IDs and short words, none of which may hold a comma.
+ * one. It walks the header rather than splitting it, because a String may hold a comma: `unescaped` is
+ * `%x20-21 / %x23-24 / %x26-5B / %x5D-7E` (3.3.3) and "," is %x2C, so `input_type="tap, hold"` is one
+ * member and not two. Splitting would tear it in half and report a conforming agent as malformed.
+ *
+ * It keeps each member's bare item type, which is the whole point of parsing rather than matching:
+ * `operation_id=exc_1` and `operation_id="exc_1"` carry the same characters but are a Token and a
+ * String, and this extension asks for Strings. Types it doesn't need are parsed only far enough to
+ * keep going and reported as `other`, which is what every check here does with "not what was asked
+ * for". Parameters are parsed and dropped: they are legal where this extension defines none, and
+ * rejecting them would be the same mistake as splitting on commas.
  */
 export function parseApproval(header: string): Map<string, ApprovalMember> | undefined {
   const members = new Map<string, ApprovalMember>();
-  for (const raw of header.split(",")) {
-    const parsed = APPROVAL_MEMBER.exec(raw);
-    const key = parsed?.[1];
-    const value = parsed?.[2]?.trimEnd();
-    if (key === undefined || value === undefined || value === "" || members.has(key))
-      return undefined;
-    const type = APPROVAL_STRING.test(value)
-      ? "string"
-      : APPROVAL_INTEGER.test(value)
-        ? "integer"
-        : "other";
-    members.set(key, { type, value: type === "string" ? value.slice(1, -1) : value });
+  let at = 0;
+  const take = (pattern: RegExp): string | undefined => {
+    pattern.lastIndex = at;
+    const found = pattern.exec(header)?.[0];
+    if (found !== undefined) at += found.length;
+    return found;
+  };
+  const skip = (chars: string) => {
+    while (at < header.length && chars.includes(header[at] as string)) at++;
+  };
+
+  /** A String: delimited by DQUOTE, where only `\"` and `\\` may follow a backslash (3.3.3). */
+  const readString = (): ApprovalMember | undefined => {
+    at++;
+    let value = "";
+    while (at < header.length) {
+      const char = header[at++] as string;
+      if (char === '"') return { type: "string", value };
+      if (char === "\\") {
+        const escaped = header[at++];
+        if (escaped !== '"' && escaped !== "\\") return undefined;
+        value += escaped;
+      } else if (char >= "\x20" && char <= "\x7e") value += char;
+      else return undefined;
+    }
+    return undefined;
+  };
+
+  /** Any bare item (3.3), or an Inner List (3.1.1), which this extension never asks for. */
+  const readItem = (): ApprovalMember | undefined => {
+    const char = header[at];
+    if (char === undefined) return undefined;
+    if (char === '"') return readString();
+    if (char === "-" || (char >= "0" && char <= "9")) {
+      const number = take(SF_NUMBER);
+      // A Decimal carries a fraction, so it is a number but not an Integer.
+      return number === undefined
+        ? undefined
+        : { type: number.includes(".") ? "other" : "integer", value: number };
+    }
+    for (const pattern of [SF_BOOLEAN, SF_BYTES, SF_DATE, SF_DISPLAY, SF_TOKEN]) {
+      const found = take(pattern);
+      if (found !== undefined) return { type: "other", value: found };
+    }
+    if (char === "(") {
+      // Scan to the matching ")", letting a String inside hold one without ending the list.
+      const from = at++;
+      while (at < header.length && header[at] !== ")")
+        if (header[at] === '"') {
+          if (readString() === undefined) return undefined;
+        } else at++;
+      if (header[at] !== ")") return undefined;
+      at++;
+      return { type: "other", value: header.slice(from, at) };
+    }
+    return undefined;
+  };
+
+  /** `*( ";" OWS parameter )`, dropped: nothing this extension defines carries one (3.1.2). */
+  const readParameters = (): boolean => {
+    while (header[at] === ";") {
+      at++;
+      skip(" ");
+      if (take(SF_KEY) === undefined) return false;
+      if (header[at] === "=" && (at++, readItem() === undefined)) return false;
+    }
+    return true;
+  };
+
+  skip(" ");
+  while (at < header.length) {
+    const key = take(SF_KEY);
+    if (key === undefined || members.has(key)) return undefined;
+    let member: ApprovalMember;
+    if (header[at] === "=") {
+      at++;
+      const item = readItem();
+      if (item === undefined) return undefined;
+      member = item;
+    } else {
+      // A key on its own is Boolean true (4.2.2), which is no String and no Integer.
+      member = { type: "other", value: "?1" };
+    }
+    if (!readParameters()) return undefined;
+    members.set(key, member);
+    skip(" \t");
+    if (at >= header.length) break;
+    // A comma here, then at least one more member: a trailing comma is malformed (4.2.2).
+    if (header[at] !== ",") return undefined;
+    at++;
+    skip(" \t");
+    if (at >= header.length) return undefined;
   }
   return members.size === 0 ? undefined : members;
 }
@@ -1724,11 +1814,18 @@ export class ConformanceCompany {
     }
     this.#checkApproval(members, approval, version);
     const refused = this.#refusedOperation;
-    if (
-      members.get("operation_id")?.value !== OPERATION_ID ||
-      members.get("revision")?.value !== REVISION
-    )
-      this.fail("operations.approval", `Poppy-Approval names another operation: ${approval}`);
+    const names = (key: string, expected: string) => {
+      const member = members.get(key);
+      return member?.type === "string" && member.value === expected;
+    };
+    // Both are Strings (Operations 6). `operation_id=exc_1` is a well-formed Dictionary, but a Token
+    // is a different bare item from a String (RFC 9651 3.3.3, 3.3.4) and carries the same characters,
+    // so only the type tells them apart — as with `approved_at`.
+    if (!names("operation_id", OPERATION_ID) || !names("revision", REVISION))
+      this.fail(
+        "operations.approval",
+        `Poppy-Approval doesn't name this operation, or operation_id and revision are Strings and these aren't: ${approval}`,
+      );
     else if (
       refused === undefined ||
       refused.method !== method ||

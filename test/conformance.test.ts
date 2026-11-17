@@ -430,6 +430,55 @@ describe("the Operations 3 checks", () => {
     expect(results["operations.approver"]).toEqual([]);
   });
 
+  it("accepts an input_type holding a comma, which RFC 9651 allows inside a String", async () => {
+    // RFC 9651: `unescaped = %x20-21 / %x23-24 / %x26-5B / %x5D-7E`, and "," is %x2C. Splitting the
+    // header on every comma tears this member in half and reports a conforming agent as malformed.
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id="${o.operationId}", revision="${o.revision}", approver="user", input_type="tap, hold"`,
+    });
+    expect(results["operations.approval"]).toEqual([]);
+    expect(results["operations.approver"]).toEqual([]);
+  });
+
+  it("accepts a quoted backslash and double quote in a String", async () => {
+    // The only escapes RFC 9651 allows, and the only ones a parser may let through.
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id="${o.operationId}", revision="${o.revision}", approver="user", input_type="say \\"go\\" \\\\ then tap"`,
+    });
+    expect(results["operations.approval"]).toEqual([]);
+  });
+
+  it("fails operation_id and revision sent as Tokens rather than Strings", async () => {
+    // Operations 6 names these members Strings. `operation_id=exc_1` is a well-formed Dictionary, but
+    // `sf-token` is a different bare item from `sf-string`, so it isn't what the extension asked for.
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id=${o.operationId}, revision=${o.revision}, approver="user"`,
+    });
+    expect(results["operations.approval"]).toEqual([
+      expect.stringContaining("operation_id and revision are Strings"),
+    ]);
+  });
+
+  it("fails an approver sent as a Token rather than a String", async () => {
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id="${o.operationId}", revision="${o.revision}", approver=user`,
+    });
+    expect(results["operations.approver"]).toEqual([
+      expect.stringContaining('approver isn\'t "user" or "agent"'),
+    ]);
+  });
+
+  it("fails a header that isn't a Dictionary at all", async () => {
+    const results = await failing({ approvalHeader: () => 'operation_id="exc_1",' });
+    expect(results["operations.approval"]).toEqual([
+      expect.stringContaining("isn't an RFC 9651 Dictionary"),
+    ]);
+  });
+
   it("asks for no approval, and takes none, when the versions don't meet", async () => {
     // Operations 2: without a shared version the Company performs the action and returns no
     // operation, so an agent that declares only 3 against a Company listing only 2 is never asked.

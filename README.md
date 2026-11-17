@@ -194,7 +194,7 @@ Write `scenario:check` with no space after the colon, since YAML reads `scenario
 
 ## Scenarios and checks
 
-`poppy-conformance list` prints every scenario and check, with the protocol version each scenario holds your agent to. The 58 checks are each tied to a spec section and level:
+`poppy-conformance list` prints every scenario and check, with the protocol version each scenario holds your agent to. The 62 checks are each tied to a spec section and level:
 
 | Area                 | What's checked                                                                                                                                                                                                                                                                                      |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
