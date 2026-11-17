@@ -7,7 +7,7 @@ export default defineConfig({
       provider: "v8",
       include: ["src/**"],
       // ponytail: floors just under what the suite covers today; raise them as tests grow.
-      thresholds: { statements: 81, branches: 73, functions: 93, lines: 84 },
+      thresholds: { statements: 83, branches: 75, functions: 94, lines: 85 },
     },
   },
 });

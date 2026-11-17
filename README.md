@@ -65,9 +65,14 @@ flowchart LR
 
 ## Usage
 
+Two commands, for the two halves of the protocol. `agent` runs your Personal Agent against a test Company; `site` checks a real Company's discovery chain.
+
 ```bash
 npx @descope/poppy-conformance agent --command "<command>" [options]
+npx @descope/poppy-conformance site <domain|origin> [options]
 ```
+
+### `agent`
 
 | Option                       | Description                                                                                   |
 | ---------------------------- | --------------------------------------------------------------------------------------------- |
@@ -82,6 +87,14 @@ npx @descope/poppy-conformance agent --command "<command>" [options]
 | `--verbose`                  | Print each scenario's output.                                                                 |
 
 Without `--expected-failures`, the run exits 1 if any MUST check fails. SHOULD checks are reported, and don't fail the run.
+
+### `site`
+
+| Option           | Description                                                           |
+| ---------------- | --------------------------------------------------------------------- |
+| `--timeout <ms>` | Per request. Defaults to 15000. A slow site is a finding, not a hang. |
+
+Same exit rule: a failed MUST exits 1, a failed SHOULD is reported and doesn't. See [Checking a Company](#checking-a-company).
 
 ## Protocol versions
 
@@ -241,11 +254,27 @@ rule for each result. It is read-only: it GETs public metadata and nothing else,
 point at a production domain.
 
 ```bash
-node examples/check-site.ts example.com
+npx @descope/poppy-conformance site example.com
 ```
 
-`checkSite()` and `formatSiteReport()` are exported from `@descope/poppy-conformance` for use in
-your own tooling.
+It takes a domain or an origin, and reports every rule it checked in the order an agent would reach
+them — failures first, with the detail needed to fix one without re-running the check by hand:
+
+```
+example.com — 25 checks, 1 failing (0 MUST)
+
+  ✗ SHOULD discovery.version-current  [3.4]
+      0.4 — agents prefer 1.0, which this site doesn't offer
+
+  ✓ discovery.document
+  ✓ discovery.well-known-path
+  ✓ discovery.domain
+  …
+```
+
+`checkSite()`, `formatSiteReport()` and `siteExitCode()` are exported from
+`@descope/poppy-conformance` for tooling that wants the results rather than the report; see
+[examples/check-site.ts](examples/check-site.ts).
 
 ## Development
 
