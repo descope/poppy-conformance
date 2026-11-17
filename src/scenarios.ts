@@ -1,5 +1,6 @@
 import {
   API,
+  checkedVersion,
   type ConformanceCompany,
   MCP,
   PAGE,
@@ -672,9 +673,15 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
   },
 ];
 
-/** The protocol version a scenario's Company serves, which is 0.3 unless it says otherwise. */
+/**
+ * The protocol version a scenario holds the agent to, which is what its result and the report name.
+ *
+ * Not always the version its Company prefers: `v10-linked-on-another-host` and
+ * `v10-linked-version-mismatch` serve a 1.0 link the agent MUST refuse, so the document it is left
+ * working from is the 0.4 `poppy.json`, and 0.4 is what they test (spec 3.4).
+ */
 export function scenarioVersion(scenario: ScenarioDefinition): ProtocolVersion {
-  return scenario.company.version ?? "0.3";
+  return checkedVersion(scenario.company);
 }
 
 export function scenarioByName(name: string): ScenarioDefinition {

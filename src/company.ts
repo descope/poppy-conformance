@@ -76,6 +76,20 @@ const OTHER_VERSION: Record<ProtocolVersion, ProtocolVersion> = {
   "0.3": "0.4",
 };
 
+/**
+ * The version a scenario actually holds the agent to, which is what a report may claim it checked.
+ * Usually the version the Company serves — but when the link to that version's document is one the
+ * agent MUST refuse, an offsite link or one whose document declares another version (spec 3.4), the
+ * only document left is `poppy.json`, which carries the version below it. Reporting the preferred
+ * version for those would name a version the agent was never tested at.
+ */
+export function checkedVersion(scenario: Scenario): ProtocolVersion {
+  const version = scenario.version ?? "0.3";
+  const linkUnusable =
+    scenario.linkedVersionOffsite === true || scenario.linkedVersionMismatch === true;
+  return linkUnusable ? OTHER_VERSION[version] : version;
+}
+
 /** Behaviors a scenario switches on, to see how the agent reacts. */
 export interface Scenario {
   /** The protocol version the Company serves and holds the agent to. Defaults to 0.3. */
@@ -350,17 +364,9 @@ export class ConformanceCompany {
     return OTHER_VERSION[this.version];
   }
 
-  /**
-   * The version this scenario actually holds the agent to, which is what a report may claim it
-   * checked. Usually {@link version} — but when the link to that version's document is one the agent
-   * MUST refuse, an offsite link or one whose document declares another version (spec 3.4), the only
-   * document left is `poppy.json`, which carries the other version. Reporting `version` for those
-   * would name a version the agent was never tested at.
-   */
+  /** The version this scenario holds the agent to. See {@link checkedVersion}. */
   get checkedVersion(): ProtocolVersion {
-    const linkUnusable =
-      this.scenario.linkedVersionOffsite === true || this.scenario.linkedVersionMismatch === true;
-    return linkUnusable ? this.#otherVersion : this.version;
+    return checkedVersion(this.scenario);
   }
 
   /** Whether the agent should end up on `version` rather than on the other document's version. */
@@ -855,16 +861,32 @@ export class ConformanceCompany {
       );
     // One-time: a `request_uri` is spent when the authorization endpoint resolves it (RFC 9126 § 4).
     if (requestUri !== null) this.#pushed.delete(requestUri);
-    if (this.#requiresPushedAuthorization) {
-      // A request_uri that doesn't resolve is already reported above, and saying it also failed to
-      // push would describe the wrong mistake.
-      if (requestUri === null)
+    if (pushed !== undefined) {
+      // Pushing is only worth anything if the browser is then given nothing else: a URL that still
+      // carries the scope or the redirect_uri beside the request_uri has put back everything the
+      // push took out of reach. RFC 9126 § 4 allows `client_id` there, and requires it to be the
+      // one that was pushed.
+      const extra = [...url.searchParams.keys()]
+        .filter((key) => key !== "client_id" && key !== "request_uri")
+        .sort();
+      if (extra.length > 0)
         this.fail(
           "oauth.pushed-authorization",
-          "put the authorization request in the browser, though the issuer requires it to be pushed",
+          `the browser URL carried ${extra.join(", ")} beside the request_uri`,
         );
-      else if (pushed !== undefined) this.pass("oauth.pushed-authorization");
-    }
+      else if (url.searchParams.get("client_id") !== pushed.get("client_id"))
+        this.fail(
+          "oauth.pushed-authorization",
+          "the browser URL's client_id isn't the one the request was pushed with",
+        );
+      else this.pass("oauth.pushed-authorization");
+    } else if (this.#requiresPushedAuthorization && requestUri === null)
+      // A request_uri that doesn't resolve is already reported above, and saying it also failed to
+      // push would describe the wrong mistake.
+      this.fail(
+        "oauth.pushed-authorization",
+        "put the authorization request in the browser, though the issuer requires it to be pushed",
+      );
     const params = pushed ?? url.searchParams;
     // An issuer reads the client's metadata from its client_id URL before showing the sign-in page.
     const clientId = url.searchParams.get("client_id") ?? params.get("client_id");

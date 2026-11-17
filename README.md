@@ -74,7 +74,6 @@ npx @descope/poppy-conformance agent --command "<command>" [options]
 | `--command`                  | The command that runs your agent. The website URL is appended to it.                          |
 | `--scenario <name>`          | Run one scenario. Repeat it for several.                                                      |
 | `--suite <suite>`            | `all` (default), `core`, `oauth`, `interactions` or `versions`.                               |
-| `--protocol-version <v>`     | Only scenarios whose Company serves `0.3`, `0.4` or `1.0`. Repeat for several.                |
 | `--expected-failures <file>` | A YAML baseline of known failures. See [Expected Failures](#expected-failures).               |
 | `--client-id <url>`          | Your agent's published `client_id`. Without it, the harness gives your agent a test identity. |
 | `--redirect-uri <url>`       | Your agent's redirect URI, with `--client-id`.                                                |
@@ -88,13 +87,7 @@ Without `--expected-failures`, the run exits 1 if any MUST check fails. SHOULD c
 
 The test Company serves 1.0, 0.4 and 0.3, and every scenario names the one it serves. All three run by default, because every published version is frozen and Companies are still on all of them: an agent that only works against the newest one isn't ready for the web as it is. 1.0 is held to its own rules — a description on every `agent.protocols` entry, `prompt=consent` on Direct Sign-In, and a pushed authorization request when the issuer requires one — not just to 0.4's with a different number on the documents.
 
-If your agent has genuinely dropped a version, say so rather than baselining every scenario that serves it:
-
-```bash
-npx @descope/poppy-conformance agent --command "python my_agent.py" --protocol-version 1.0
-```
-
-The report then names only the versions that ran. It always names what the scenarios served, never what the suite is capable of serving — a clean report for a version nothing exercised is the one claim a conformance suite can least afford.
+If your agent has genuinely dropped a version, list the scenarios that serve it in an [expected-failures baseline](#expected-failures) rather than filtering them out of the run. A baselined scenario still appears in the report, and still fails the run the day it starts passing; one that never ran leaves a MUST check marked `skip` and the run green, which is the one claim a conformance suite can least afford. For the same reason the report names the versions the scenarios actually held your agent to, never the versions the suite is capable of serving.
 
 ## The agent contract
 
@@ -195,14 +188,13 @@ Write `scenario:check` with no space after the colon, since YAML reads `scenario
 | ------------------- | --------------------------------------------------------------- |
 | `command`           | Required. The command that runs your agent.                     |
 | `suite`             | `all` (default), `core`, `oauth`, `interactions` or `versions`. |
-| `protocol-version`  | Only scenarios serving `0.3`, `0.4` or `1.0`.                   |
 | `expected-failures` | A YAML baseline of known failures.                              |
 | `client-id`         | Your agent's published `client_id`.                             |
 | `version`           | The package version to run. Defaults to `latest`.               |
 
 ## Scenarios and checks
 
-`poppy-conformance list` prints every scenario and check, with the protocol version each scenario serves. The 58 checks are each tied to a spec section and level:
+`poppy-conformance list` prints every scenario and check, with the protocol version each scenario holds your agent to. The 58 checks are each tied to a spec section and level:
 
 | Area                 | What's checked                                                                                                                                                                                                                                                                                      |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

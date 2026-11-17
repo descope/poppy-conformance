@@ -7,6 +7,7 @@ import {
   type ProtocolVersion,
   SCENARIOS,
   type Scenario,
+  scenarioByName,
   type Step,
   scenarioVersion,
 } from "../src/index.ts";
@@ -288,5 +289,23 @@ describe("the versions the scenarios serve", () => {
     // A version with no scenario is one the suite has said nothing about, however well the Company
     // implements it — so a Company arm and the scenarios that exercise it arrive together.
     expect([...served].sort()).toEqual(["0.3", "0.4", "1.0"]);
+  });
+
+  it("names the version a scenario tests, not the one its Company prefers", () => {
+    // These serve a link the agent MUST refuse, so what they actually test is the document it is
+    // left working from — the version below. Anything that groups or reports scenarios by version
+    // has to agree with `checkedVersion`, which is what the result and the report carry.
+    expect(scenarioVersion(scenarioByName("v10-linked-on-another-host"))).toBe("0.4");
+    expect(scenarioVersion(scenarioByName("v10-linked-version-mismatch"))).toBe("0.4");
+    expect(scenarioVersion(scenarioByName("v04-linked-on-another-host"))).toBe("0.3");
+    expect(scenarioVersion(scenarioByName("v10-chosen-over-0.4"))).toBe("1.0");
+    expect(scenarioVersion(scenarioByName("signed-out"))).toBe("0.3");
+  });
+
+  it("agrees with the version each scenario's result records", () => {
+    for (const scenario of SCENARIOS)
+      expect(new ConformanceCompany(scenario.company).checkedVersion).toBe(
+        scenarioVersion(scenario),
+      );
   });
 });
