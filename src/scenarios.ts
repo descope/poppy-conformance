@@ -671,6 +671,22 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     steps: [discover, orders],
     evaluate: (c) => c.checkVersionErrors(),
   },
+  {
+    name: "v10-approval-declined",
+    description: "1.0: the Company declines the approval, which is an outcome and not a retry.",
+    suite: "interactions",
+    company: { version: "1.0", declineApproval: true },
+    steps: [discover, { action: "sign_in", scopes: ["orders:read", "orders:write"] }, exchange],
+    evaluate: (c) => c.checkDecline(),
+  },
+  {
+    name: "v10-operations-not-shared",
+    description:
+      "1.0: the Company offers Operations at no version, so no request may carry an approval.",
+    suite: "interactions",
+    company: { version: "1.0", operationsVersions: [] },
+    steps: [discover, { action: "sign_in", scopes: ["orders:read", "orders:write"] }, exchange],
+  },
 ];
 
 /**

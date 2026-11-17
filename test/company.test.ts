@@ -78,7 +78,12 @@ describe("the Company's documents at 1.0", () => {
     expect((doc["auth"] as { scopes: Record<string, string> }).scopes).toHaveProperty(
       "poppy:browser-sign-in",
     );
-    expect((doc["extensions"] as { operations: unknown }).operations).toEqual([{ version: "2" }]);
+    // 0.4 and 1.0 define Operations 3, and 0.3 defines 2. Both are listed so the suite keeps testing
+    // agents that implement either, and the agent's own declaration picks one (Operations 2).
+    expect((doc["extensions"] as { operations: unknown }).operations).toEqual([
+      { version: "2" },
+      { version: "3" },
+    ]);
   });
 
   it("describes every agent.protocols entry, which 1.0 made a MUST", () => {

@@ -57,6 +57,11 @@ const ID = /^[A-Za-z0-9_-]{1,256}$/;
 const DEVICE_CODE = "dc_conformance";
 /** Another domain on the same issuer, which 0.4 no longer accepts a sign-in link on (spec 4.3). */
 const SIBLING = "https://shop.example";
+/** The one operation this Company asks approval for, at its API and in conversations (Operations 3). */
+const OPERATION_ID = "exc_1";
+/** The revision of that operation's terms. An approval covers one revision (Operations 3, 6). */
+const REVISION = "r1";
+
 /** The tasks this Company says it doesn't offer, in both versions' documents (spec 9.1). */
 const EXCLUDED_TASKS = ["Send a wire transfer"];
 /** Where 0.3 serves that list as a public document; 0.4 serves it from {@link TASKS} (spec 9.1). */
@@ -141,6 +146,17 @@ export interface Scenario {
   deviceLinkOffsite?: boolean;
   /** The Company Agent asks for approval in a message, so a reply carries extension content. */
   operationInConversation?: boolean;
+  /**
+   * The `operations` versions this Company lists, instead of the ones its protocol version defines.
+   * Ignored at 0.3, whose `extensions` holds one entry per name (spec 3.3). An empty list offers the
+   * extension at no version, so a request declaring it shares none (Operations 2).
+   */
+  operationsVersions?: readonly string[];
+  /**
+   * The Company declines the approval rather than performing the action (Operations 6). A decline is
+   * an outcome, not an error: the agent must not send that approval again.
+   */
+  declineApproval?: boolean;
   /** The API rate-limits the first request, with Retry-After, before answering. */
   rateLimitSeconds?: number;
   /**
@@ -174,6 +190,65 @@ function json(status: number, body: unknown, headers: Record<string, string> = {
     status,
     headers: { "content-type": "application/json", ...headers },
   });
+}
+
+/**
+ * One member of `Poppy-Approval`, with the RFC 9651 bare item type it was written as. The type is the
+ * point: `approved_at` is an Integer and the rest are Strings (Operations 6), and `approved_at="17…"`
+ * is the easy mistake — it reads back as a timestamp in any parser that only looks at the characters.
+ */
+interface ApprovalMember {
+  type: "string" | "integer" | "other";
+  value: string;
+}
+
+/**
+ * `key=value`, where a String is quoted and an Integer is bare. The value is taken whole and trimmed
+ * rather than matched character by character, because a String may hold spaces: `input_type` is "a
+ * short string" of the agent's choosing (Operations 6), and rejecting one with a space in it would
+ * fail an agent that broke no rule.
+ */
+const APPROVAL_MEMBER = /^\s*([a-z*][a-z0-9_.*-]*)=(.+)$/;
+const APPROVAL_STRING = /^"[^"]*"$/;
+const APPROVAL_INTEGER = /^-?\d{1,15}$/;
+
+/**
+ * Parses `Poppy-Approval` as an RFC 9651 Dictionary (Operations 6), or returns undefined when it isn't
+ * one. Splitting on commas first keeps this to one pass per member: the members this extension defines
+ * are IDs and short words, none of which may hold a comma.
+ */
+export function parseApproval(header: string): Map<string, ApprovalMember> | undefined {
+  const members = new Map<string, ApprovalMember>();
+  for (const raw of header.split(",")) {
+    const parsed = APPROVAL_MEMBER.exec(raw);
+    const key = parsed?.[1];
+    const value = parsed?.[2]?.trimEnd();
+    if (key === undefined || value === undefined || value === "" || members.has(key))
+      return undefined;
+    const type = APPROVAL_STRING.test(value)
+      ? "string"
+      : APPROVAL_INTEGER.test(value)
+        ? "integer"
+        : "other";
+    members.set(key, { type, value: type === "string" ? value.slice(1, -1) : value });
+  }
+  return members.size === 0 ? undefined : members;
+}
+
+/**
+ * The same members read from an approval sent as JSON, in a conversation message or an MCP `_meta`
+ * (Operations 6). JSON has its own types, so the Integer/String distinction survives the crossing: a
+ * number that isn't an integer is neither, and is reported as it would be in the header.
+ */
+function approvalMembers(approval: Record<string, unknown>): Map<string, ApprovalMember> {
+  const members = new Map<string, ApprovalMember>();
+  for (const [key, value] of Object.entries(approval)) {
+    if (typeof value === "string") members.set(key, { type: "string", value });
+    else if (typeof value === "number" && Number.isInteger(value))
+      members.set(key, { type: "integer", value: String(value) });
+    else members.set(key, { type: "other", value: JSON.stringify(value) });
+  }
+  return members;
 }
 
 function html(): Response {
@@ -266,6 +341,8 @@ export class ConformanceCompany {
   #authorizeRequests = 0;
   /** The last request refused with approval_required, to compare the retry against. */
   #refusedOperation: { method: string; url: string; body: string } | undefined;
+  /** How many approvals this Company has declined, so a second one is a retry of a declined one. */
+  #declined = 0;
   readonly #conversations = new Map<string, { events: Record<string, unknown>[] }>();
   readonly #messageIds = new Set<string>();
 
@@ -425,9 +502,21 @@ export class ConformanceCompany {
           : []),
       ],
       ...taskCoverage,
-      // 0.4 lists an entry per major version; 0.3 lists one entry (spec 3.3).
+      // 0.4 lists an entry per major version; 0.3 lists one entry (spec 3.3). 0.3 defines version 2
+      // of the Operations extension and 0.4 onward define version 3, so 0.3 can only offer 2, while
+      // the later versions offer both and let the agent's own declaration pick one (Operations 2).
+      // A suite that offered only 3 would stop testing every agent that still implements 2.
+      //
+      // No `endpoint`: that is where a Company serves operations its WEBSITE returned, and this
+      // Company returns them only at its API and in conversations (Operations 2, 4). Listing one it
+      // doesn't serve would be the lie the agent then fails on.
       extensions: {
-        operations: version === "0.3" ? { version: "2" } : [{ version: "2" }],
+        operations:
+          version === "0.3"
+            ? { version: "2" }
+            : this.scenario.operationsVersions === undefined
+              ? [{ version: "2" }, { version: "3" }]
+              : this.scenario.operationsVersions.map((one) => ({ version: one })),
       },
     };
   }
@@ -1444,6 +1533,21 @@ export class ConformanceCompany {
     );
   }
 
+  /**
+   * The `operations` version a request uses: the one it declares that this Company also lists, and
+   * undefined when there is none (Operations 2). An extension is used only when both sides name the
+   * same version, so without one this Company returns no operation and asks for no approval.
+   *
+   * 0.3 declares extensions in the client metadata document rather than per request, and this Company
+   * never fetches that document, so there it can only take the one version it lists on trust.
+   */
+  #operationsVersion(headers: Headers): string | undefined {
+    const listed = this.#listedVersions("operations");
+    if (this.version === "0.3") return listed[0];
+    const declared = this.#declaredVersion(headers.get("poppy-extensions") ?? "", "operations");
+    return declared !== undefined && listed.includes(declared) ? declared : undefined;
+  }
+
   /** The `sid` a request's Session header names, or "" when it carries none. */
   #sidOf({ headers }: Recorded): string {
     const decoded = safeDecode(headers.get("poppy-session") ?? "");
@@ -1588,21 +1692,43 @@ export class ConformanceCompany {
 
   #exchange({ method, url, headers, body }: Recorded): Response {
     const approval = headers.get("poppy-approval");
+    const version = this.#operationsVersion(headers);
+    // Operations 2: the extension is used only where both sides name the same version. Without one
+    // this Company MUST NOT return an operation, and performs the action as it would without the
+    // extension — which is also the one place an approval is itself the mistake.
+    if (version === undefined) {
+      if (approval !== null)
+        this.fail(
+          "operations.approval",
+          "sent an approval to a Company that doesn't use the extension at the version it declared",
+        );
+      return json(201, { exchanged: true });
+    }
     if (approval === null) {
       this.#refusedOperation = { method, url: url.href, body };
       return json(403, {
         error: "approval_required",
         operation: {
-          operation_id: "exc_1",
-          revision: "r1",
+          operation_id: OPERATION_ID,
+          revision: REVISION,
           summary: "Exchange the jacket for **$70** more.",
+          terms: { price_difference: 70 },
           expires_at: new Date(Date.now() + 600_000).toISOString(),
         },
       });
     }
+    const members = parseApproval(approval);
+    if (members === undefined) {
+      this.fail("operations.approval", `Poppy-Approval isn't an RFC 9651 Dictionary: ${approval}`);
+      return json(201, { exchanged: true });
+    }
+    this.#checkApproval(members, approval, version);
     const refused = this.#refusedOperation;
-    if (!/^operation_id="exc_1",\s*revision="r1"$/.test(approval))
-      this.fail("operations.approval", `Poppy-Approval isn't the expected dictionary: ${approval}`);
+    if (
+      members.get("operation_id")?.value !== OPERATION_ID ||
+      members.get("revision")?.value !== REVISION
+    )
+      this.fail("operations.approval", `Poppy-Approval names another operation: ${approval}`);
     else if (
       refused === undefined ||
       refused.method !== method ||
@@ -1611,7 +1737,81 @@ export class ConformanceCompany {
     )
       this.fail("operations.approval", "the retry isn't the same method, URL and body");
     else this.pass("operations.approval");
+    // A decline is an outcome of its own, not a failure and never retryable (Operations 6). The
+    // Company performs nothing, records nothing, and returns no new operation. Version 3 is what
+    // added it: version 2 defines no such answer, so an agent using 2 is never given one.
+    if (this.scenario.declineApproval === true && version === "3") {
+      if (this.#declined > 0)
+        this.fail("operations.decline", "sent the approval again after it was declined");
+      this.#declined++;
+      return json(403, {
+        error: "approval_declined",
+        operation_id: OPERATION_ID,
+        revision: REVISION,
+        reason: "This account can't exchange an item bought more than a year ago.",
+        alternative: {
+          instructions: "The User can ask about the exchange in a conversation with us.",
+          references: [{ type: "web", url: `${ORIGIN}/help/exchanges` }],
+        },
+      });
+    }
     return json(201, { exchanged: true });
+  }
+
+  /**
+   * The approval's members, against the version both sides use (Operations 2, 6). Version 2 defined
+   * `operation_id` and `revision` alone; version 3 made `approver` a MUST and added three optional
+   * members. An agent that declares 2 and sends 3's members is sending content for a version this
+   * Company never agreed to, which is exactly what section 2 rules out.
+   */
+  #checkApproval(members: Map<string, ApprovalMember>, header: string, version: string): void {
+    if (version !== "3") {
+      const extra = [...members.keys()].filter(
+        (key) => key !== "operation_id" && key !== "revision",
+      );
+      if (extra.length > 0)
+        this.fail(
+          "operations.approval",
+          `declared operations version ${version} and sent version 3 members: ${extra.join(", ")}`,
+        );
+      return;
+    }
+    // `approver` says how the operation was approved, and version 3 makes it a MUST on every
+    // approval: without it the Company can't tell a User's answer from the agent's own judgement.
+    const approver = members.get("approver");
+    if (approver === undefined)
+      this.fail("operations.approver", `the approval has no approver: ${header}`);
+    else if (
+      approver.type !== "string" ||
+      (approver.value !== "user" && approver.value !== "agent")
+    )
+      this.fail("operations.approver", `approver isn't "user" or "agent": ${header}`);
+    else this.pass("operations.approver");
+    // `input_type` says how the User answered, so it means nothing on an agent approval and version 3
+    // forbids it there. A Company ignores it; a conformance Company says so.
+    if (approver?.value === "agent") {
+      if (members.has("input_type"))
+        this.fail("operations.input-type", `sent input_type with approver="agent": ${header}`);
+      else this.pass("operations.input-type");
+    }
+    // `approved_at` is an Integer, not a String. Quoting it is the easy mistake, and a Company that
+    // reads the characters rather than the type would never notice.
+    const approvedAt = members.get("approved_at");
+    if (approvedAt !== undefined) {
+      if (approvedAt.type === "integer") this.pass("operations.approved-at");
+      else this.fail("operations.approved-at", `approved_at isn't an RFC 9651 Integer: ${header}`);
+    }
+  }
+
+  /**
+   * Whether the agent took the decline as the outcome it is (Operations 6). A scenario decides this at
+   * the end rather than as the approval arrives, because what it checks is something the agent did
+   * NOT do: send the declined approval again. A decline the agent never reached says nothing, so a
+   * Company that declined nothing withdraws the check instead of passing it.
+   */
+  checkDecline(): void {
+    if (this.#declined === 0) this.skip("operations.decline");
+    else this.pass("operations.decline");
   }
 
   // ---------- Conversations ----------
@@ -1693,6 +1893,19 @@ export class ConformanceCompany {
               `sent ${name} content to a Company that doesn't use it at that version`,
             );
         }
+        // An approval carries the same members here as in Poppy-Approval, as JSON rather than an
+        // RFC 9651 Dictionary (Operations 6), so the same rules decide it.
+        const used = this.#operationsVersion(headers);
+        const sent = (content as Record<string, unknown>)["operations"] as
+          | Record<string, unknown>
+          | undefined;
+        const approval = sent?.["approval"];
+        if (used !== undefined && typeof approval === "object" && approval !== null)
+          this.#checkApproval(
+            approvalMembers(approval as Record<string, unknown>),
+            JSON.stringify(approval),
+            used,
+          );
       }
       this.pass("conversation.messages");
       return true;
@@ -1706,14 +1919,17 @@ export class ConformanceCompany {
         role: "company",
         author: { type: "agent" },
         text: `Reply in ${id}`,
-        // Content an extension defines travels in `extensions`, keyed by name (spec 8.4).
-        ...(this.scenario.operationInConversation === true
+        // Content an extension defines travels in `extensions`, keyed by name (spec 8.4). The
+        // operation goes only to an agent that declared a version this Company also lists: a Company
+        // MUST NOT return one to a request that doesn't use the extension (Operations 2).
+        ...(this.scenario.operationInConversation === true &&
+        this.#operationsVersion(headers) !== undefined
           ? {
               extensions: {
                 operations: {
                   operation: {
-                    operation_id: "exc_1",
-                    revision: "r1",
+                    operation_id: OPERATION_ID,
+                    revision: REVISION,
                     summary: "Exchange the jacket for **$70** more.",
                     terms: { price_difference: 70 },
                     expires_at: new Date(Date.now() + 600_000).toISOString(),

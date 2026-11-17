@@ -36,7 +36,7 @@ The 58 checks cover:
 | OAuth (4)            | Client assertions, Direct Sign-In with PKCE, the `iss` check, extra scopes, refresh rotation, revocation, DPoP, resource tokens for MCP, and from 1.0 `prompt=consent` and Pushed Authorization Requests                                                                                            |
 | Requests (3)         | No credentials to a redirect's target                                                                                                                                                                                                                                                               |
 | Conversations (8)    | Message IDs, authors and content                                                                                                                                                                                                                                                                    |
-| Operations           | The approval header, on the same request                                                                                                                                                                                                                                                            |
+| Operations (2, 3)    | Version negotiation, the approval header on the same request, and from version 3 `approver`, `input_type` only with a user approval, `approved_at` as an RFC 9651 Integer, and declines as an outcome rather than a retry                                                                           |
 
 `CHECKS` lists every check with its spec section and level.
 
