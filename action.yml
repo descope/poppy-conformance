@@ -10,6 +10,9 @@ inputs:
   suite:
     description: all, core, oauth or interactions.
     default: all
+  protocol-version:
+    description: Only scenarios serving this protocol version — 0.3, 0.4 or 1.0. Empty runs them all.
+    default: ""
   expected-failures:
     description: Path to a YAML baseline of known failures.
     default: ""
@@ -26,11 +29,13 @@ runs:
       env:
         COMMAND: ${{ inputs.command }}
         SUITE: ${{ inputs.suite }}
+        PROTOCOL_VERSION: ${{ inputs.protocol-version }}
         BASELINE: ${{ inputs.expected-failures }}
         CLIENT_ID: ${{ inputs.client-id }}
         VERSION: ${{ inputs.version }}
       run: |
         args=(agent --command "$COMMAND" --suite "$SUITE")
+        if [ -n "$PROTOCOL_VERSION" ]; then args+=(--protocol-version "$PROTOCOL_VERSION"); fi
         if [ -n "$BASELINE" ]; then args+=(--expected-failures "$BASELINE"); fi
         if [ -n "$CLIENT_ID" ]; then args+=(--client-id "$CLIENT_ID"); fi
         npx --yes "@descope/poppy-conformance@$VERSION" "${args[@]}"

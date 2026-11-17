@@ -5,6 +5,7 @@ import {
   applyBaseline,
   parseBaseline,
   SCENARIOS,
+  scenarioByName,
   type ScenarioResult,
   summarize,
 } from "../src/index.ts";
@@ -65,6 +66,32 @@ describe.runIf(nodeUsesEnvProxy())("the harness", () => {
     },
     60_000,
   );
+});
+
+describe("the environment the harness gives an agent", () => {
+  const harness = new Harness();
+  beforeAll(() => harness.start());
+  afterAll(() => harness.stop());
+
+  it("leaves the agent's own loopback out of the proxy", () => {
+    // From Node 24, NODE_USE_ENV_PROXY applies to node:http as well as fetch. With an empty
+    // NO_PROXY, an agent talking to a helper process of its own had that traffic routed into this
+    // proxy and recorded as a plain-HTTP failure — a failure about the harness, not the agent.
+    const environment = harness.environment(SCENARIOS[0]!);
+    expect(environment["NO_PROXY"]).toBe("127.0.0.1,localhost,::1");
+    expect(environment["no_proxy"]).toBe(environment["NO_PROXY"]);
+    expect(environment["NODE_USE_ENV_PROXY"]).toBe("1");
+  });
+
+  it("tells the agent nothing about the protocol version, which is its to discover", () => {
+    // Which version a Company serves is chosen from its documents (spec 3.4). A context that named
+    // one would answer the question half the versions suite exists to ask.
+    const context = JSON.parse(
+      harness.environment(scenarioByName("v10-signed-out"))["POPPY_CONFORMANCE_CONTEXT"] ?? "{}",
+    ) as Record<string, unknown>;
+    expect(context).not.toHaveProperty("protocol_version");
+    expect(context["scenario"]).toBe("v10-signed-out");
+  });
 });
 
 describe("expected-failures baselines", () => {

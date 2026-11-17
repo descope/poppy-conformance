@@ -8,7 +8,9 @@ Conformance tests for Personal Agents that implement the [Personal Agent Protoco
 - [Quick Start](#quick-start)
 - [Overview](#overview)
 - [Usage](#usage)
+- [Protocol versions](#protocol-versions)
 - [The agent contract](#the-agent-contract)
+  - [Named operations](#named-operations)
 - [Test Results](#test-results)
 - [Expected Failures](#expected-failures)
 - [GitHub Action](#github-action)
@@ -39,7 +41,7 @@ For each scenario, the harness:
 
 1. Sets up a test Company that behaves as the scenario says, such as one whose `poppy.json` names another domain, or whose issuer rotates refresh tokens.
 2. Runs your agent once, with the scenario in its environment.
-3. Records every request your agent sends, and checks it against the rules spec 0.4 and 0.3 set for Personal Agents.
+3. Records every request your agent sends, and checks it against the rules spec 1.0, 0.4 and 0.3 set for Personal Agents.
 4. Writes the results, and reports each check as passed, failed or skipped.
 
 The protocol requires HTTPS and real hostnames, so the harness is an HTTPS proxy rather than a local server. Your agent reaches the test Company's hosts (`shop.test`, `www.shop.test`, `mcp.shop.test`) through `HTTPS_PROXY`, and trusts a certificate authority made for the run. Most HTTP clients honor both through standard environment variables, so your agent needs no test-only code paths.
@@ -71,7 +73,8 @@ npx @descope/poppy-conformance agent --command "<command>" [options]
 | ---------------------------- | --------------------------------------------------------------------------------------------- |
 | `--command`                  | The command that runs your agent. The website URL is appended to it.                          |
 | `--scenario <name>`          | Run one scenario. Repeat it for several.                                                      |
-| `--suite <suite>`            | `all` (default), `core`, `oauth` or `interactions`.                                           |
+| `--suite <suite>`            | `all` (default), `core`, `oauth`, `interactions` or `versions`.                               |
+| `--protocol-version <v>`     | Only scenarios whose Company serves `0.3`, `0.4` or `1.0`. Repeat for several.                |
 | `--expected-failures <file>` | A YAML baseline of known failures. See [Expected Failures](#expected-failures).               |
 | `--client-id <url>`          | Your agent's published `client_id`. Without it, the harness gives your agent a test identity. |
 | `--redirect-uri <url>`       | Your agent's redirect URI, with `--client-id`.                                                |
@@ -80,6 +83,18 @@ npx @descope/poppy-conformance agent --command "<command>" [options]
 | `--verbose`                  | Print each scenario's output.                                                                 |
 
 Without `--expected-failures`, the run exits 1 if any MUST check fails. SHOULD checks are reported, and don't fail the run.
+
+## Protocol versions
+
+The test Company serves 1.0, 0.4 and 0.3, and every scenario names the one it serves. All three run by default, because every published version is frozen and Companies are still on all of them: an agent that only works against the newest one isn't ready for the web as it is. 1.0 is held to its own rules — a description on every `agent.protocols` entry, `prompt=consent` on Direct Sign-In, and a pushed authorization request when the issuer requires one — not just to 0.4's with a different number on the documents.
+
+If your agent has genuinely dropped a version, say so rather than baselining every scenario that serves it:
+
+```bash
+npx @descope/poppy-conformance agent --command "python my_agent.py" --protocol-version 1.0
+```
+
+The report then names only the versions that ran. It always names what the scenarios served, never what the suite is capable of serving — a clean report for a version nothing exercised is the one claim a conformance suite can least afford.
 
 ## The agent contract
 
@@ -94,14 +109,31 @@ Your agent is a program the harness runs once per scenario. It gets:
 
 Your agent carries out the `steps` in order, with its normal code:
 
-| Step                                                           | What your agent does                                                                                                                                 |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{"action": "discover", "website"}`                            | Discover the Company, and get ready to act for `user_id` there.                                                                                      |
-| `{"action": "request", "url", "method"?, "body"?}`             | Send the request through its Session, signed in if it is.                                                                                            |
-| `{"action": "sign_in", "scopes"}`                              | Direct Sign-In. Act as the User's browser: GET the authorization URL without following redirects, and finish sign-in with the `Location` it returns. |
-| `{"action": "sign_out"}`                                       | Sign out.                                                                                                                                            |
-| `{"action": "converse", "text"}`                               | Start a conversation with the Company Agent, then send one more message.                                                                             |
-| `{"action": "request_with_approval", "url", "method", "body"}` | Send the request. When the Company answers `approval_required`, approve the operation as if the User said yes, and send it again with the approval.  |
+| Step                                                                         | What your agent does                                                                                                                                 |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{"action": "discover", "website"}`                                          | Discover the Company, and get ready to act for `user_id` there.                                                                                      |
+| `{"action": "request", "url", "operation"?, "method"?, "body"?}`             | Send the request through its Session, signed in if it is. See [Named operations](#named-operations).                                                 |
+| `{"action": "sign_in", "scopes"}`                                            | Direct Sign-In. Act as the User's browser: GET the authorization URL without following redirects, and finish sign-in with the `Location` it returns. |
+| `{"action": "sign_out"}`                                                     | Sign out.                                                                                                                                            |
+| `{"action": "converse", "text"}`                                             | Start a conversation with the Company Agent, then send one more message.                                                                             |
+| `{"action": "request_with_approval", "url", "operation"?, "method", "body"}` | Send the request. When the Company answers `approval_required`, approve the operation as if the User said yes, and send it again with the approval.  |
+
+### Named operations
+
+A step that drives one of the Company's API paths carries `operation` as well as `url`: the `operationId` of that same request in the OpenAPI description the Company publishes at `apis[].url`. The two always name the same request.
+
+Use whichever your agent is built on. An agent that calls named operations — which is how the spec means a Company's APIs to be used — reads the description, finds the operation, and resolves the URL and method from it:
+
+```python
+description = requests.get(company["apis"][0]["url"]).json()   # public; no Session header
+base = urljoin(company["apis"][0]["url"], description["servers"][0]["url"])
+for path, item in description["paths"].items():
+    for method, operation in item.items():
+        if operation.get("operationId") == step["operation"]:
+            send(method.upper(), base.rstrip("/") + path)
+```
+
+An agent that takes a URL uses `url` and ignores `operation`. Steps with no operation — MCP, a path no API describes, an address the Company shouldn't have named — carry `url` only, and an agent that finds no operation for them is behaving correctly.
 
 When a step fails, print one JSON line, `{"step": "<action>", "error": "<message>"}`, and go on to the next. Some scenarios expect steps to fail: an agent that refuses a bad Company can't send it requests afterward. The harness judges what your agent sends, not its exit code.
 
@@ -115,7 +147,7 @@ Each scenario writes `results/<scenario>-<timestamp>/`:
 The CLI then prints a line per check, across every scenario:
 
 ```text
-Personal Agent Protocol 0.4 and 0.3 conformance: 54 passed, 0 failed, 2 skipped
+Personal Agent Protocol 1.0, 0.4, 0.3 conformance: 56 passed, 0 failed, 2 skipped
 SKIP  MUST   4.1           identity.metadata
 PASS  MUST   3             discovery.well-known-path
 ...
@@ -159,29 +191,30 @@ Write `scenario:check` with no space after the colon, since YAML reads `scenario
     expected-failures: ./conformance-baseline.yml
 ```
 
-| Input               | Description                                         |
-| ------------------- | --------------------------------------------------- |
-| `command`           | Required. The command that runs your agent.         |
-| `suite`             | `all` (default), `core`, `oauth` or `interactions`. |
-| `expected-failures` | A YAML baseline of known failures.                  |
-| `client-id`         | Your agent's published `client_id`.                 |
-| `version`           | The package version to run. Defaults to `latest`.   |
+| Input               | Description                                                     |
+| ------------------- | --------------------------------------------------------------- |
+| `command`           | Required. The command that runs your agent.                     |
+| `suite`             | `all` (default), `core`, `oauth`, `interactions` or `versions`. |
+| `protocol-version`  | Only scenarios serving `0.3`, `0.4` or `1.0`.                   |
+| `expected-failures` | A YAML baseline of known failures.                              |
+| `client-id`         | Your agent's published `client_id`.                             |
+| `version`           | The package version to run. Defaults to `latest`.               |
 
 ## Scenarios and checks
 
-`poppy-conformance list` prints every scenario and check. The 32 checks are each tied to a spec section and level:
+`poppy-conformance list` prints every scenario and check, with the protocol version each scenario serves. The 58 checks are each tied to a spec section and level:
 
 | Area                 | What's checked                                                                                                                                                                                                                                                                                      |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Agent identity (4.1) | Client metadata and a public-only key set                                                                                                                                                                                                                                                           |
 | Discovery (3)        | Refusing uploaded or misdirected documents, wrong domains, unsupported versions, unlinked issuers, failed metadata and private addresses                                                                                                                                                            |
 | Sessions (5)         | The Session header everywhere it belongs and nowhere else, even on a listed host, the Session JWT's form and claims, `ath`, delegations and their privacy, one delegated key per User ID, stable IDs, no secrets in URLs, a new Session after `session_ended`, and no retry after `invalid_session` |
-| OAuth (4)            | Client assertions, Direct Sign-In with PKCE, the `iss` check, extra scopes, refresh rotation, revocation, DPoP, and resource tokens for MCP                                                                                                                                                         |
+| OAuth (4)            | Client assertions, Direct Sign-In with PKCE, the `iss` check, extra scopes, refresh rotation, revocation, DPoP, resource tokens for MCP, and from 1.0 `prompt=consent` and Pushed Authorization Requests                                                                                            |
 | Requests (3)         | No credentials to a redirect's target, and no plain HTTP                                                                                                                                                                                                                                            |
 | Conversations (8)    | Message IDs, authors and content                                                                                                                                                                                                                                                                    |
 | Operations           | The approval header, on the same request                                                                                                                                                                                                                                                            |
 
-Not covered yet: Device and Mediated Sign-In, browser join, streaming, task coverage, and rules about what an agent shows the User.
+Not covered yet: Mediated Sign-In, streaming conversations, and rules about what an agent shows the User.
 
 ## Integrating with your SDK
 

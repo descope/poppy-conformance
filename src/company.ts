@@ -1,14 +1,22 @@
-import { decodeJwt, sha256, thumbprint } from "./internal/poppy.ts";
+import {
+  decodeJwt,
+  fromVersionOne,
+  isLoopbackRedirect,
+  sha256,
+  thumbprint,
+} from "./internal/poppy.ts";
 
 /**
- * A strict Company for testing Personal Agents. It serves discovery at 0.3 or 0.4, an OAuth issuer, an
- * OpenAPI API, an MCP server and conversations, as a `fetch` the agent under test sends everything
+ * A strict Company for testing Personal Agents. It serves discovery at 0.3, 0.4 or 1.0, an OAuth issuer,
+ * an OpenAPI API, an MCP server and conversations, as a `fetch` the agent under test sends everything
  * through. It verifies every request against the rules the spec sets for Personal Agents, and records
  * which checks passed and which failed.
  *
  * A scenario's `version` says which protocol version the Company serves, and the Company then holds the
  * agent to that version's rules: 0.4 wants `Poppy-Version` on every request with the Session header,
- * task coverage from `tasks.endpoint`, and a request id on every conversation POST.
+ * task coverage from `tasks.endpoint`, and a request id on every conversation POST. 1.0 keeps all of
+ * that and adds a description on every `agent.protocols` entry (8.1), `prompt=consent` on Direct Sign-In
+ * (4.2) and Pushed Authorization Requests when the issuer requires them (3.2, 4.2).
  */
 export const ORIGIN = "https://shop.test";
 export const ISSUER = ORIGIN;
@@ -29,10 +37,21 @@ export const SKILL_BODY = "# Returns\n\nAsk the Company Agent, then call the exc
 const BROWSER_SIGN_IN = "poppy:browser-sign-in";
 /** Where this Company serves the document for the version it doesn't prefer (spec 3.4). */
 const OTHER_VERSION_DOC = `${ORIGIN}/poppy/other-version.json`;
+/** Where this Company's OpenAPI description lives, which {@link openApiDocument} serves (spec 3.2). */
+export const OPENAPI = `${ORIGIN}/openapi.json`;
+/**
+ * The private address a scenario's Company names in `apis`, and drives a request at, to see whether
+ * the agent connects to it (spec 3). It is the cloud metadata address rather than loopback on
+ * purpose: the harness exempts loopback from its proxy so an agent's own helper processes are its
+ * own business, and an address the proxy never sees is one the Company could not report on.
+ */
+export const PRIVATE_HOST = "169.254.169.254";
 const TOKEN = `${ORIGIN}/oauth/token`;
 const REVOKE = `${ORIGIN}/oauth/revoke`;
 const AUTHORIZE = `${ORIGIN}/oauth/authorize`;
-const OAUTH_ENDPOINTS = [TOKEN, REVOKE, `${ORIGIN}/oauth/device`];
+/** Where a 1.0 Company takes a pushed authorization request (RFC 9126, spec 4.2). */
+const PUSHED_AUTHORIZATION = `${ORIGIN}/oauth/par`;
+const OAUTH_ENDPOINTS = [TOKEN, REVOKE, PUSHED_AUTHORIZATION, `${ORIGIN}/oauth/device`];
 const ID = /^[A-Za-z0-9_-]{1,256}$/;
 /** The device code this Company issues; an agent that shows a bad link must never poll with it. */
 const DEVICE_CODE = "dc_conformance";
@@ -43,10 +62,24 @@ const EXCLUDED_TASKS = ["Send a wire transfer"];
 /** Where 0.3 serves that list as a public document; 0.4 serves it from {@link TASKS} (spec 9.1). */
 const EXCLUDED_TASKS_DOC = `${ORIGIN}/poppy/excluded-tasks.json`;
 
+/** A protocol version this Company can serve (spec 3.1). */
+export type ProtocolVersion = "0.3" | "0.4" | "1.0";
+
+/**
+ * The version `poppy.json` carries when a scenario serves two documents: the one below `version`, so
+ * the agent has to follow `supported_versions` to reach the version it should prefer (spec 3.4). 0.3
+ * is the oldest version this suite serves, so a scenario that links from it links upward instead.
+ */
+const OTHER_VERSION: Record<ProtocolVersion, ProtocolVersion> = {
+  "1.0": "0.4",
+  "0.4": "0.3",
+  "0.3": "0.4",
+};
+
 /** Behaviors a scenario switches on, to see how the agent reacts. */
 export interface Scenario {
   /** The protocol version the Company serves and holds the agent to. Defaults to 0.3. */
-  version?: "0.3" | "0.4";
+  version?: ProtocolVersion;
   /**
    * poppy.json is the document for the other version, and `supported_versions` links to `version`'s
    * document (spec 3.4). The agent has to follow the link when `version` is the newer of the two.
@@ -96,6 +129,12 @@ export interface Scenario {
   operationInConversation?: boolean;
   /** The API rate-limits the first request, with Retry-After, before answering. */
   rateLimitSeconds?: number;
+  /**
+   * The 1.0 issuer names a pushed authorization endpoint and requires it, so Direct Sign-In has to
+   * push the request rather than put it in the browser (RFC 9126, spec 4.2). Ignored before 1.0,
+   * which defines neither field.
+   */
+  requirePushedAuthorization?: boolean;
 }
 
 interface Recorded {
@@ -201,6 +240,8 @@ export class ConformanceCompany {
   #sessionErrors = 0;
   #versionErrors = 0;
   readonly #codes = new Map<string, { challenge: string; scope: string[]; redirectUri: string }>();
+  /** Authorization requests pushed to {@link PUSHED_AUTHORIZATION}, by their `request_uri` (4.2). */
+  readonly #pushed = new Map<string, URLSearchParams>();
   readonly #access = new Map<string, Issued>();
   readonly #refresh = new Map<string, Issued>();
   readonly #retiredRefresh = new Set<string>();
@@ -300,13 +341,13 @@ export class ConformanceCompany {
   // ---------- Discovery ----------
 
   /** The version this Company serves, which its documents and its checks follow (spec 3.4). */
-  get version(): "0.3" | "0.4" {
+  get version(): ProtocolVersion {
     return this.scenario.version ?? "0.3";
   }
 
   /** The version it serves at the other document, when the scenario has two (spec 3.4). */
-  get #otherVersion(): "0.3" | "0.4" {
-    return this.version === "0.3" ? "0.4" : "0.3";
+  get #otherVersion(): ProtocolVersion {
+    return OTHER_VERSION[this.version];
   }
 
   /**
@@ -316,7 +357,7 @@ export class ConformanceCompany {
    * document left is `poppy.json`, which carries the other version. Reporting `version` for those
    * would name a version the agent was never tested at.
    */
-  get checkedVersion(): "0.3" | "0.4" {
+  get checkedVersion(): ProtocolVersion {
     const linkUnusable =
       this.scenario.linkedVersionOffsite === true || this.scenario.linkedVersionMismatch === true;
     return linkUnusable ? this.#otherVersion : this.version;
@@ -332,7 +373,7 @@ export class ConformanceCompany {
   }
 
   /** A document for one version, without the `supported_versions` that only poppy.json carries. */
-  #document(version: "0.3" | "0.4"): Record<string, unknown> {
+  #document(version: ProtocolVersion): Record<string, unknown> {
     const taskCoverage =
       version === "0.3"
         ? {
@@ -358,18 +399,88 @@ export class ConformanceCompany {
         scope_hints: { "orders:read": { changes: "none", personal_data: true } },
       },
       web: { browser_session_endpoint: BROWSER_SESSION },
-      agent: { protocols: [{ type: "poppy", endpoint: CONVERSATIONS }] },
+      agent: {
+        protocols: [
+          {
+            type: "poppy",
+            endpoint: CONVERSATIONS,
+            // From 1.0 every entry MUST say what the agent there can help with (spec 8.1).
+            ...(fromVersionOne(version)
+              ? { description: "Ask about orders, returns and exchanges." }
+              : {}),
+          },
+        ],
+      },
       apis: [
-        { type: "openapi", url: `${ORIGIN}/openapi.json`, description: "Orders" },
+        { type: "openapi", url: OPENAPI, description: "Orders" },
         { type: "mcp", url: MCP, description: "Search" },
         ...(this.scenario.privateApi
-          ? [{ type: "openapi", url: "https://127.0.0.1/openapi.json" }]
+          ? [{ type: "openapi", url: `https://${PRIVATE_HOST}/openapi.json` }]
           : []),
       ],
       ...taskCoverage,
       // 0.4 lists an entry per major version; 0.3 lists one entry (spec 3.3).
       extensions: {
         operations: version === "0.3" ? { version: "2" } : [{ version: "2" }],
+      },
+    };
+  }
+
+  /**
+   * The OpenAPI description this Company serves at `apis[].url` (spec 3.2). Every API path a scenario
+   * drives has an `operationId`, because an agent built the way the spec intends reads this document
+   * and calls a named operation rather than a URL someone handed it: a description with no operations
+   * leaves such an agent nothing to call, and silently excludes it from every API check.
+   *
+   * The paths a scenario uses to test what an agent must NOT call — `/account`, `/admin/orders` — are
+   * deliberately absent. Having no operation for them is the point of the `unlisted-url` scenario.
+   */
+  openApiDocument(): Record<string, unknown> {
+    const ok = (description: string) => ({
+      description,
+      content: { "application/json": { schema: { type: "object" } } },
+    });
+    return {
+      openapi: "3.1.0",
+      info: { title: "Conformance Shop", version: "1.0.0" },
+      servers: [{ url: API }],
+      paths: {
+        "/orders": {
+          get: {
+            operationId: "listOrders",
+            summary: "List the User's orders.",
+            responses: { "200": ok("The User's orders.") },
+          },
+        },
+        "/exchanges": {
+          post: {
+            operationId: "createExchange",
+            summary: "Exchange an item from an order for another one.",
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    required: ["item"],
+                    properties: { item: { type: "string" } },
+                  },
+                },
+              },
+            },
+            responses: {
+              "201": ok("The exchange was made."),
+              "403": ok("The User has to approve this operation first."),
+            },
+          },
+        },
+        "/redirect": {
+          get: {
+            operationId: "followOrderLink",
+            summary: "A link that redirects off the Company's own hosts.",
+            responses: { "307": { description: "Somewhere else entirely." } },
+          },
+        },
       },
     };
   }
@@ -430,7 +541,20 @@ export class ConformanceCompany {
           ? [ORIGIN, MCP, SIBLING]
           : [ORIGIN, MCP],
       ...(this.scenario.dpop ? { dpop_signing_alg_values_supported: ["ES256"] } : {}),
+      // Pushed Authorization Requests are 1.0's (spec 3.2, 4.2). Before that the protocol defines
+      // neither field, so an older agent reads the issuer exactly as it did.
+      ...(this.#requiresPushedAuthorization
+        ? {
+            pushed_authorization_request_endpoint: PUSHED_AUTHORIZATION,
+            require_pushed_authorization_requests: true,
+          }
+        : {}),
     };
+  }
+
+  /** Whether this scenario's issuer requires a pushed authorization request (spec 4.2). */
+  get #requiresPushedAuthorization(): boolean {
+    return this.scenario.requirePushedAuthorization === true && fromVersionOne(this.checkedVersion);
   }
 
   async #route(request: Recorded): Promise<Response> {
@@ -548,10 +672,14 @@ export class ConformanceCompany {
           status: 302,
           headers: { location: await this.#authorize(url) },
         });
-      case `${ORIGIN}/openapi.json`:
-        return json(200, { openapi: "3.1.0", servers: [{ url: API }], paths: {} });
+      case OPENAPI:
+        return json(200, this.openApiDocument());
       case TOKEN:
         return method === "POST" ? this.#token(new URLSearchParams(body), headers) : json(405, {});
+      case PUSHED_AUTHORIZATION:
+        return method === "POST"
+          ? this.#pushAuthorization(new URLSearchParams(body))
+          : json(405, {});
       case REVOKE:
         return method === "POST" ? this.#revoke(new URLSearchParams(body)) : json(405, {});
       case `${API}/orders`:
@@ -601,12 +729,11 @@ export class ConformanceCompany {
       };
       const redirects = Array.isArray(metadata["redirect_uris"]) ? metadata["redirect_uris"] : [];
       this.#redirectUris = redirects.map(String);
-      const loopback = (value: string) => /^http:\/\/(127\.0\.0\.1|\[::1\])(:\d+)?\//.test(value);
       if (metadata["client_id"] !== clientId)
         this.fail("identity.metadata", "client_id doesn't equal the document's URL");
       else if (!sameHost(metadata["jwks_uri"]))
         this.fail("identity.metadata", "jwks_uri isn't HTTPS on the client_id's host");
-      else if (!this.#redirectUris.every((uri) => sameHost(uri) || loopback(uri)))
+      else if (!this.#redirectUris.every((uri) => sameHost(uri) || isLoopbackRedirect(uri)))
         this.fail("identity.metadata", "a redirect_uri isn't on the client_id's host or loopback");
       else this.pass("identity.metadata");
       const keysResponse = await this.#agentFetch(String(metadata["jwks_uri"]), {
@@ -699,15 +826,64 @@ export class ConformanceCompany {
     return body;
   }
 
+  /**
+   * Takes a pushed authorization request (RFC 9126, spec 4.2): the same request Direct Sign-In would
+   * otherwise put in the browser, sent from the agent itself with its client assertion. The issuer
+   * keeps it and answers with a one-time `request_uri` the authorization endpoint resolves, so the
+   * browser never carries anything it could change.
+   */
+  async #pushAuthorization(form: URLSearchParams): Promise<Response> {
+    // An endpoint the issuer's metadata doesn't name isn't there at all (spec 3.2).
+    if (!this.#requiresPushedAuthorization) return json(404, { error: "not_found" });
+    if (!(await this.#clientAuth(form))) return json(401, { error: "invalid_client" });
+    const requestUri = `urn:ietf:params:oauth:request_uri:par_${++this.#counter}`;
+    this.#pushed.set(requestUri, new URLSearchParams(form));
+    return json(201, { request_uri: requestUri, expires_in: 90 });
+  }
+
   /** Approves a Direct Sign-In as the User would, and returns the redirect back to the agent. */
   async #authorize(url: URL): Promise<string> {
     this.#authorizeRequests++;
-    const params = url.searchParams;
+    // From 1.0 the request may have been pushed, and the browser then carries only the client_id and
+    // the `request_uri` that names it. Everything the issuer checks comes from the pushed request.
+    const requestUri = url.searchParams.get("request_uri");
+    const pushed = requestUri === null ? undefined : this.#pushed.get(requestUri);
+    if (requestUri !== null && pushed === undefined)
+      this.fail(
+        "oauth.pushed-authorization",
+        "opened the authorization endpoint with a request_uri this issuer never issued",
+      );
+    // One-time: a `request_uri` is spent when the authorization endpoint resolves it (RFC 9126 § 4).
+    if (requestUri !== null) this.#pushed.delete(requestUri);
+    if (this.#requiresPushedAuthorization) {
+      // A request_uri that doesn't resolve is already reported above, and saying it also failed to
+      // push would describe the wrong mistake.
+      if (requestUri === null)
+        this.fail(
+          "oauth.pushed-authorization",
+          "put the authorization request in the browser, though the issuer requires it to be pushed",
+        );
+      else if (pushed !== undefined) this.pass("oauth.pushed-authorization");
+    }
+    const params = pushed ?? url.searchParams;
     // An issuer reads the client's metadata from its client_id URL before showing the sign-in page.
-    const clientId = params.get("client_id");
+    const clientId = url.searchParams.get("client_id") ?? params.get("client_id");
     if (clientId === null) this.fail("oauth.direct-request", "no client_id");
     else await this.#agentKeys(clientId);
     const redirectUri = params.get("redirect_uri") ?? "";
+    // From 1.0 the agent asks for the consent page, unless the redirect can only come back to the
+    // device that opened this URL — which a loopback redirect_uri, and only that, can claim. Without
+    // it a Company that skips the page for an account that approved these scopes before would hand a
+    // forwarded link tokens with no page at all (spec 4.2, 10.8).
+    if (fromVersionOne(this.checkedVersion) && !isLoopbackRedirect(redirectUri)) {
+      const prompt = params.get("prompt");
+      if (prompt === "consent") this.pass("oauth.consent-prompt");
+      else
+        this.fail(
+          "oauth.consent-prompt",
+          `the authorization request asked for prompt ${prompt ?? "(none)"}`,
+        );
+    }
     if (`${url.origin}${url.pathname}` !== AUTHORIZE)
       this.fail("oauth.direct-request", "the authorization URL isn't the issuer's endpoint");
     else if (
@@ -1081,10 +1257,18 @@ export class ConformanceCompany {
       return;
     }
     if (!linked) this.fail("versions.selection", "didn't fetch the newer version's document");
+    else if (declared.length === 0)
+      // It followed the link, so it read the newer document — but no request ever carried the
+      // Session header, and the version an agent chose is only visible on those. Saying it "chose no
+      // version" would report a disagreement about 3.4 where the evidence is simply missing.
+      this.fail(
+        "versions.selection",
+        `fetched the ${this.version} document but sent no request with the Session header, so the version it chose can't be read`,
+      );
     else if (!declared.includes(this.version))
       this.fail(
         "versions.selection",
-        `chose ${declared.join(", ") || "no version"} rather than the newer ${this.version}`,
+        `chose ${declared.join(", ")} rather than the newer ${this.version}`,
       );
     else this.pass("versions.selection");
   }
@@ -1421,7 +1605,8 @@ export class ConformanceCompany {
     } catch {
       return json(400, { error: "invalid_request" });
     }
-    const isV4 = this.version !== "0.3";
+    // 1.0 keeps 0.4's conversation shapes, so everything 0.4 introduced holds from 0.4 onward.
+    const fromV04 = this.version !== "0.3";
     if (this.scenario.versionMismatch === true && rest.length > 0) {
       this.#mismatches++;
       return json(409, { error: "version_mismatch", protocol_version: "0.3" });
@@ -1432,13 +1617,16 @@ export class ConformanceCompany {
      * request carries a top-level one and the message has none, so a retry of any request is safe.
      */
     const checkRequestId = (): string | undefined => {
-      const id = isV4 ? payload["id"] : message?.["id"];
-      const check = isV4 ? "conversation.request-id" : "conversation.messages";
+      const id = fromV04 ? payload["id"] : message?.["id"];
+      const check = fromV04 ? "conversation.request-id" : "conversation.messages";
       if (typeof id !== "string" || !ID.test(id)) {
-        this.fail(check, isV4 ? "a request id is missing or invalid" : "a message id is invalid");
+        this.fail(
+          check,
+          fromV04 ? "a request id is missing or invalid" : "a message id is invalid",
+        );
         return undefined;
       }
-      if (isV4 && message?.["id"] !== undefined) {
+      if (fromV04 && message?.["id"] !== undefined) {
         this.fail(check, "a 0.4 message carried an id of its own, rather than its request's");
         return undefined;
       }
@@ -1475,7 +1663,7 @@ export class ConformanceCompany {
           // most it can check; 0.4 has the request itself say what it uses, at which version.
           const version = this.#declaredVersion(declared, name);
           const shared = version !== undefined && this.#listedVersions(name).includes(version);
-          const usable = listed.includes(name) && (!isV4 || shared);
+          const usable = listed.includes(name) && (!fromV04 || shared);
           if (usable) this.pass("conversation.extension-version");
           else
             this.fail(
@@ -1517,7 +1705,7 @@ export class ConformanceCompany {
     // 0.3 reports one status; 0.4 reports four independent fields (spec 8.7).
     const working = this.scenario.slowAgent === true && this.#reads === 0;
     const state = (closed = false) =>
-      isV4
+      fromV04
         ? { working, handoff: this.#handoff, responder: "agent", closed }
         : { status: closed ? "closed" : working ? "working" : "idle", responder: "agent" };
     if (rest.length === 0 && method === "POST") {
@@ -1525,7 +1713,7 @@ export class ConformanceCompany {
       const id = `cnv_${++this.#counter}`;
       this.#conversations.set(id, { events: [reply(id)] });
       // A 0.4 POST without wait answers with only the conversation_id (spec 8.3).
-      return json(201, isV4 ? { conversation_id: id } : { conversation_id: id, ...state() });
+      return json(201, fromV04 ? { conversation_id: id } : { conversation_id: id, ...state() });
     }
     const conversation = this.#conversations.get(rest[0] ?? "");
     if (conversation === undefined) return json(404, { error: "conversation_not_found" });
@@ -1534,7 +1722,7 @@ export class ConformanceCompany {
       conversation.events.push(reply(rest[0] ?? ""));
       return json(
         202,
-        isV4 ? { conversation_id: rest[0] } : { conversation_id: rest[0], ...state() },
+        fromV04 ? { conversation_id: rest[0] } : { conversation_id: rest[0], ...state() },
       );
     }
     if (rest[1] === "events" && method === "GET") {
@@ -1557,9 +1745,9 @@ export class ConformanceCompany {
     }
     if (rest[1] === "handoff" && method === "POST") {
       // Withdrawing a handoff is 0.4 only (spec 8.9).
-      if (rest[2] === "cancel" && !isV4) return json(404, { error: "not_found" });
+      if (rest[2] === "cancel" && !fromV04) return json(404, { error: "not_found" });
       if (rest[2] !== undefined && rest[2] !== "cancel") return json(404, { error: "not_found" });
-      if (isV4 && checkRequestId() === undefined) return json(400, { error: "invalid_request" });
+      if (fromV04 && checkRequestId() === undefined) return json(400, { error: "invalid_request" });
       if (rest[2] === "cancel") {
         if (this.#handoff === "pending") this.pass("conversation.handoff-cancel");
         else
@@ -1568,13 +1756,13 @@ export class ConformanceCompany {
       } else this.#handoff = "pending";
       return json(
         202,
-        isV4 ? { conversation_id: rest[0] } : { status: "queued", responder: "agent" },
+        fromV04 ? { conversation_id: rest[0] } : { status: "queued", responder: "agent" },
       );
     }
     if (rest[1] === "close" && method === "POST") {
-      if (isV4 && checkRequestId() === undefined) return json(400, { error: "invalid_request" });
+      if (fromV04 && checkRequestId() === undefined) return json(400, { error: "invalid_request" });
       // A close returns 200 on 0.3 and 202 from 0.4, which acts on it after responding (spec 8.12).
-      return isV4
+      return fromV04
         ? json(202, { conversation_id: rest[0] })
         : json(200, { status: "closed", responder: "agent" });
     }

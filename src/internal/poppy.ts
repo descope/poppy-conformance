@@ -53,6 +53,16 @@ export function compatible(left: string, right: string): boolean {
   return a.major >= 1 || a.minor === b.minor;
 }
 
+/**
+ * Whether a version is 1.0 or later. Rules the protocol introduced in 1.0 — a description on every
+ * `agent.protocols` entry (8.1), Pushed Authorization Requests (3.2, 4.2), `prompt=consent` on Direct
+ * Sign-In (4.2) — are gated on this rather than on the exact string, so a later 1.x document used at
+ * 1.0 follows them too.
+ */
+export function fromVersionOne(version: string): boolean {
+  return (parseVersion(version)?.major ?? 0) >= 1;
+}
+
 export function httpsUrl(value: unknown, what: string): URL {
   if (typeof value !== "string") throw new TypeError(`${what} is missing`);
   let url: URL;

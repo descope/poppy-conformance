@@ -3,8 +3,10 @@ import {
   type AgentFactory,
   formatReport,
   runConformance,
+  SCENARIOS,
   scenarioResult,
   type ScenarioResult,
+  scenarioVersion,
   summarize,
 } from "../src/index.ts";
 import { BROWSER_SESSION } from "../src/company.ts";
@@ -246,11 +248,45 @@ describe("conformance suite", () => {
       // It never read the excluded list, so holding back says nothing about spec 9.3.
       "tasks.not-excluded": "skip",
     });
+    // The versions the scenarios served, newest first — read off the scenarios themselves, so this
+    // stays the claim the report is allowed to make whatever versions the suite grows to serve.
+    const served = [...new Set(SCENARIOS.map(scenarioVersion))].sort().reverse();
     expect(formatReport(report)).toMatch(
-      // The versions the scenarios served, not the versions the SDK implements: no scenario
-      // serves 1.0, so the report must not claim to have checked an agent at 1.0.
-      /^Personal Agent Protocol 0\.4, 0\.3 conformance: \d+ passed, \d+ failed, \d+ skipped/,
+      new RegExp(
+        `^Personal Agent Protocol ${served.join(", ")} conformance: \\d+ passed, \\d+ failed, \\d+ skipped`,
+      ),
     );
+  });
+});
+
+describe("Pushed Authorization Requests, end to end", () => {
+  it("pushes the request, and the issuer checks what was pushed rather than the browser's URL", async () => {
+    // Spec 4.2: when a 1.0 issuer requires it, the agent sends the authorization request itself and
+    // the browser is given only a request_uri. Everything the issuer checks — PKCE, state, scope,
+    // redirect_uri, prompt — then has to come from the pushed request, since the URL carries none
+    // of it. That is what makes this worth an end-to-end test rather than a unit one.
+    const { privateKey, agentFetch, operatorSignature } = await identity();
+    const company = new ConformanceCompany(
+      { version: "1.0", requirePushedAuthorization: true },
+      { agentFetch },
+    );
+    const agent = new PoppyAgent({
+      clientId: CLIENT_ID,
+      signingKey: { privateKey, kid: "k1" },
+      fetch: company.fetch,
+      redirectUri: "https://agent.test/callback",
+      operatorSignature,
+    });
+    const found = await agent.discover("https://www.shop.test");
+    const user = await agent.user(found, "user-1");
+    const { url } = await user.startDirectSignIn({ scope: ["orders:read"] });
+
+    expect([...new URL(url).searchParams.keys()].sort()).toEqual(["client_id", "request_uri"]);
+    await company.fetch(url, { redirect: "manual" });
+    const results = company.results();
+    expect(results.get("oauth.pushed-authorization")).toEqual([]);
+    expect(results.get("oauth.direct-request")).toEqual([]);
+    expect(results.get("oauth.consent-prompt")).toEqual([]);
   });
 });
 

@@ -8,6 +8,7 @@ import {
   parseBaseline,
   SCENARIOS,
   type ScenarioResult,
+  scenarioVersion,
   summarize,
 } from "./index.ts";
 import { Harness } from "./harness.ts";
@@ -22,7 +23,9 @@ and trusts the CA in NODE_EXTRA_CA_CERTS, SSL_CERT_FILE and REQUESTS_CA_BUNDLE.
 
 Options:
   --scenario <name>           Run one scenario. Repeat for several.
-  --suite <suite>             all (default), core, oauth or interactions.
+  --suite <suite>             all (default), core, oauth, interactions or versions.
+  --protocol-version <v>      Only scenarios whose Company serves this version: 0.3, 0.4 or 1.0.
+                              Repeat for several. Defaults to all of them.
   --expected-failures <file>  YAML baseline of known failures.
   --client-id <url>           Your agent's published client_id. Without it the harness gives the agent a
                               test identity, and the identity checks are skipped.
@@ -48,7 +51,9 @@ function parseArgs(argv: string[]): { command: string | undefined; flags: Map<st
 function list(): void {
   console.log("Scenarios:");
   for (const s of SCENARIOS)
-    console.log(`  ${s.name.padEnd(28)} ${s.suite.padEnd(13)} ${s.description}`);
+    console.log(
+      `  ${s.name.padEnd(30)} ${scenarioVersion(s).padEnd(4)} ${s.suite.padEnd(13)} ${s.description}`,
+    );
   console.log("\nChecks:");
   for (const c of CHECKS)
     console.log(`  ${c.id.padEnd(28)} ${c.level.padEnd(7)} ${c.section.padEnd(13)} ${c.title}`);
@@ -59,8 +64,14 @@ async function agent(flags: Map<string, string[]>): Promise<number> {
   if (command === undefined) throw new Error("--command is required");
   const suite = flags.get("suite")?.[0] ?? "all";
   const names = flags.get("scenario");
-  const scenarios = SCENARIOS.filter((s) =>
-    names === undefined ? suite === "all" || s.suite === suite : names.includes(s.name),
+  // Every published version is frozen and Companies still serve all of them, so the suite runs them
+  // all by default. An agent that has dropped an older version says so here rather than baselining
+  // every scenario that serves it — and the report then names only the versions that ran.
+  const versions = flags.get("protocol-version");
+  const scenarios = SCENARIOS.filter(
+    (s) =>
+      (names === undefined ? suite === "all" || s.suite === suite : names.includes(s.name)) &&
+      (versions === undefined || versions.includes(scenarioVersion(s))),
   );
   if (scenarios.length === 0) throw new Error("no scenarios match");
   const clientId = flags.get("client-id")?.[0];

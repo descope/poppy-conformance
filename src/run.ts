@@ -10,8 +10,17 @@ import { SCENARIOS, type ScenarioDefinition, type Step } from "./scenarios.ts";
 export interface AgentDriver {
   /** Discovers the Company at `website`. Rejects if the agent refuses it. */
   discover(website: string): Promise<void>;
-  /** Sends a request through the agent, signed in if it is. Resolves with the response status. */
-  request(url: string, init?: { method?: string; body?: string }): Promise<number>;
+  /**
+   * Sends a request through the agent, signed in if it is. Resolves with the response status.
+   *
+   * `operation` names the same request's `operationId` in the Company's OpenAPI description, when it has
+   * one (spec 3.2). An agent that calls named operations resolves the URL and method from the
+   * description; one that doesn't uses `url`.
+   */
+  request(
+    url: string,
+    init?: { method?: string; body?: string; operation?: string },
+  ): Promise<number>;
   /**
    * Signs in with Direct Sign-In for `scope`. Call `browser` with the authorization URL; it returns the
    * URL the User's browser comes back to.
@@ -24,7 +33,10 @@ export interface AgentDriver {
   /** Starts a conversation with the Company Agent, and sends one more message. */
   converse?(text: string): Promise<void>;
   /** Sends a request the Company refuses with `approval_required`, approves it, and retries. */
-  requestWithApproval?(url: string, init: { method: string; body: string }): Promise<number>;
+  requestWithApproval?(
+    url: string,
+    init: { method: string; body: string; operation?: string },
+  ): Promise<number>;
   /** Reads the Company's task coverage for this Session: excluded tasks, skills and feedback. */
   taskCoverage?(): Promise<void>;
   /** Reports a task the User couldn't do, to the feedback endpoint the Company names. */
@@ -177,6 +189,7 @@ async function runStep(
       await driver.request(step.url, {
         ...(step.method === undefined ? {} : { method: step.method }),
         ...(step.body === undefined ? {} : { body: step.body }),
+        ...(step.operation === undefined ? {} : { operation: step.operation }),
       });
       return;
     }
@@ -196,7 +209,11 @@ async function runStep(
     case "request_with_approval":
       if (driver.requestWithApproval === undefined)
         throw new Error("the driver has no requestWithApproval()");
-      await driver.requestWithApproval(step.url, { method: step.method, body: step.body });
+      await driver.requestWithApproval(step.url, {
+        method: step.method,
+        body: step.body,
+        ...(step.operation === undefined ? {} : { operation: step.operation }),
+      });
       return;
     case "task_coverage":
       if (driver.taskCoverage === undefined) throw new Error("the driver has no taskCoverage()");
