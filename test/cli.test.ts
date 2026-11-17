@@ -51,13 +51,28 @@ describe("numberFlag", () => {
 
   it("rejects a word, which would otherwise be a NaN timeout that never fires", () => {
     expect(() => numberFlag(flags("soon"), "timeout", 15_000)).toThrow(
-      "--timeout soon is not a positive number",
+      "--timeout soon is not a positive whole number of milliseconds",
     );
   });
 
   it("rejects zero and negatives", () => {
     expect(() => numberFlag(flags("0"), "timeout", 15_000)).toThrow();
     expect(() => numberFlag(flags("-1"), "timeout", 15_000)).toThrow();
+  });
+
+  // The two values below are rejected for what they do further down, so each case asserts that
+  // behaviour as well — a cap with no reason recorded is one a later edit relaxes.
+  it("rejects a fraction, which AbortSignal.timeout throws on", () => {
+    expect(() => numberFlag(flags("1500.5"), "timeout", 15_000)).toThrow();
+    expect(() => AbortSignal.timeout(1500.5)).toThrow(/out of range/i);
+  });
+
+  it("rejects a delay past 2^31-1, which a timer silently truncates to 1ms", () => {
+    expect(() => numberFlag(flags("5000000000"), "timeout", 15_000)).toThrow();
+    // Not a throw at the boundary — a warning and a 1ms delay, which is why the cap is here and
+    // not at the 2^32-1 that AbortSignal.timeout actually rejects.
+    expect(() => AbortSignal.timeout(2_147_483_648)).not.toThrow();
+    expect(numberFlag(flags("2147483647"), "timeout", 15_000)).toBe(2_147_483_647);
   });
 });
 
@@ -94,7 +109,7 @@ describe("the site command", () => {
     const fetched = vi.fn();
     vi.stubGlobal("fetch", fetched);
     await expect(site(["shop.test"], new Map([["timeout", ["soon"]]]))).rejects.toThrow(
-      "--timeout soon is not a positive number",
+      "--timeout soon is not a positive whole number of milliseconds",
     );
     expect(fetched).not.toHaveBeenCalled();
   });

@@ -86,15 +86,28 @@ export function noArgs(args: string[]): void {
 }
 
 /**
- * A flag that has to be a number. `Number("soon")` is NaN, which an AbortSignal timeout accepts and
- * then never fires on, so the run hangs on a typo instead of reporting one.
+ * A flag that has to be a whole number of milliseconds a timer can actually hold.
+ *
+ * Three ways a number gets past a looser check and then fails somewhere it cannot be read as a
+ * flag mistake, all measured on Node 24:
+ *
+ *   - `Number("soon")` is NaN. A timer given NaN never fires, so the run hangs on a typo.
+ *   - A fraction throws. `AbortSignal.timeout(1500.5)` is ERR_OUT_OF_RANGE, and `get` in site.ts
+ *     catches everything on purpose — "a transport failure is a finding, not a crash" — so the
+ *     throw is recorded against the site. discovery.document then fails as a MUST and the report
+ *     blames a Company that is up, which is the misreading this check exists to prevent.
+ *   - Past 2^31-1 nothing throws and the delay silently becomes 1ms. `AbortSignal.timeout` only
+ *     rejects above 2^32-1; in between it warns and truncates, and `setTimeout` does the same, so
+ *     `agent --timeout 5000000000` SIGKILLs every scenario a millisecond after it starts.
+ *
+ * `Number.isInteger` is false for NaN and Infinity too, so it covers the first case as well.
  */
 export function numberFlag(flags: Map<string, string[]>, name: string, fallback: number): number {
   const raw = flags.get(name)?.[0];
   if (raw === undefined) return fallback;
   const value = Number(raw);
-  if (!Number.isFinite(value) || value <= 0)
-    throw new Error(`--${name} ${raw} is not a positive number`);
+  if (!Number.isInteger(value) || value <= 0 || value > 2_147_483_647)
+    throw new Error(`--${name} ${raw} is not a positive whole number of milliseconds`);
   return value;
 }
 
