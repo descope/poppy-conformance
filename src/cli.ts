@@ -8,6 +8,7 @@ import {
   parseBaseline,
   SCENARIOS,
   type ScenarioResult,
+  scenarioVersion,
   summarize,
 } from "./index.ts";
 import { Harness } from "./harness.ts";
@@ -22,7 +23,7 @@ and trusts the CA in NODE_EXTRA_CA_CERTS, SSL_CERT_FILE and REQUESTS_CA_BUNDLE.
 
 Options:
   --scenario <name>           Run one scenario. Repeat for several.
-  --suite <suite>             all (default), core, oauth or interactions.
+  --suite <suite>             all (default), core, oauth, interactions or versions.
   --expected-failures <file>  YAML baseline of known failures.
   --client-id <url>           Your agent's published client_id. Without it the harness gives the agent a
                               test identity, and the identity checks are skipped.
@@ -48,7 +49,9 @@ function parseArgs(argv: string[]): { command: string | undefined; flags: Map<st
 function list(): void {
   console.log("Scenarios:");
   for (const s of SCENARIOS)
-    console.log(`  ${s.name.padEnd(28)} ${s.suite.padEnd(13)} ${s.description}`);
+    console.log(
+      `  ${s.name.padEnd(30)} ${scenarioVersion(s).padEnd(4)} ${s.suite.padEnd(13)} ${s.description}`,
+    );
   console.log("\nChecks:");
   for (const c of CHECKS)
     console.log(`  ${c.id.padEnd(28)} ${c.level.padEnd(7)} ${c.section.padEnd(13)} ${c.title}`);

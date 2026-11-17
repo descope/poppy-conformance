@@ -9,6 +9,7 @@ import * as x509 from "@peculiar/x509";
 import { clientMetadata, jwks } from "./internal/poppy.ts";
 import {
   ConformanceCompany,
+  PRIVATE_HOST,
   type ScenarioDefinition,
   type ScenarioResult,
   scenarioResult,
@@ -30,6 +31,12 @@ const HOSTS = [
   "evil.test",
 ];
 const AGENT_ORIGIN = "https://agent.test";
+/**
+ * The addresses an agent reaches without the proxy: its own loopback, where a helper process of its
+ * own may be listening. A private address the Company *names* is a different thing, and the proxy
+ * still answers for {@link PRIVATE_HOST}, which is why that one isn't loopback.
+ */
+const LOOPBACK = ["127.0.0.1", "localhost", "::1"];
 const ALGORITHM = { name: "ECDSA", namedCurve: "P-256", hash: "SHA-256" } as const;
 
 x509.cryptoProvider.set(crypto);
@@ -81,7 +88,9 @@ async function certificates(): Promise<{ caPem: string; certPem: string; keyPem:
     extensions: [
       new x509.SubjectAlternativeNameExtension([
         ...HOSTS.map((value) => ({ type: "dns" as const, value })),
-        { type: "ip", value: "127.0.0.1" },
+        // The private address a scenario's Company names, so the proxy can answer for it and see
+        // whether the agent connected (spec 3). Loopback is left out: NO_PROXY exempts it.
+        { type: "ip", value: PRIVATE_HOST },
       ]),
       new x509.BasicConstraintsExtension(false),
       new x509.ExtendedKeyUsageExtension([x509.ExtendedKeyUsage.serverAuth]),
@@ -135,9 +144,13 @@ async function testIdentity(): Promise<TestIdentity> {
   };
 }
 
-/** What the agent process gets in `POPPY_CONFORMANCE_CONTEXT`. */
+/**
+ * What the agent process gets in `POPPY_CONFORMANCE_CONTEXT`.
+ *
+ * It says nothing about the protocol version: which version this Company serves is the agent's to
+ * discover and choose (spec 3.4), and a scenario that hands it over would stop testing that.
+ */
 export interface AgentContext {
-  protocol_version: "0.3";
   scenario: string;
   website: string;
   steps: ScenarioDefinition["steps"];
@@ -266,7 +279,6 @@ export class Harness {
   environment(definition: ScenarioDefinition): Record<string, string> {
     const proxy = `http://127.0.0.1:${this.#port}`;
     const context: AgentContext = {
-      protocol_version: "0.3",
       scenario: definition.name,
       website: "https://www.shop.test",
       steps: definition.steps,
@@ -282,8 +294,11 @@ export class Harness {
       https_proxy: proxy,
       HTTP_PROXY: proxy,
       http_proxy: proxy,
-      NO_PROXY: "",
-      no_proxy: "",
+      // Loopback is the agent's own business: a sidecar, a helper process, a local token store. From
+      // Node 24 NODE_USE_ENV_PROXY applies to `node:http` as well as `fetch`, so an empty NO_PROXY
+      // routed that traffic into this proxy and recorded it as a plain-HTTP failure (spec 3).
+      NO_PROXY: LOOPBACK.join(","),
+      no_proxy: LOOPBACK.join(","),
       // Node's fetch uses the proxy only when asked (Node 24).
       NODE_USE_ENV_PROXY: "1",
       NODE_EXTRA_CA_CERTS: this.#caFile,

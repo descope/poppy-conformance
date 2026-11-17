@@ -214,6 +214,20 @@ export const CHECKS: readonly Check[] = [
     title: "Direct Sign-In uses PKCE S256, state, scope, and a redirect_uri from redirect_uris",
   },
   {
+    id: "oauth.pushed-authorization",
+    section: "4.2",
+    level: "MUST",
+    title:
+      "From 1.0, pushes the authorization request when the issuer requires it, and opens the browser with only the request_uri it was given",
+  },
+  {
+    id: "oauth.consent-prompt",
+    section: "4.2",
+    level: "MUST",
+    title:
+      "From 1.0, Direct Sign-In asks for the consent page with prompt=consent, unless the redirect can only come back to the device that opened it",
+  },
+  {
     id: "oauth.iss-check",
     section: "4.2",
     level: "MUST",

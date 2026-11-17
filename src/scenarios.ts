@@ -1,4 +1,13 @@
-import { API, type ConformanceCompany, MCP, PAGE, type Scenario } from "./company.ts";
+import {
+  API,
+  checkedVersion,
+  type ConformanceCompany,
+  MCP,
+  PAGE,
+  PRIVATE_HOST,
+  type ProtocolVersion,
+  type Scenario,
+} from "./company.ts";
 
 /**
  * One thing the agent under test does. Agents in any language carry out steps in order, and keep going
@@ -7,8 +16,15 @@ import { API, type ConformanceCompany, MCP, PAGE, type Scenario } from "./compan
 export type Step =
   /** Discover the Company at `website`, and get ready to act for a User there. */
   | { action: "discover"; website: string }
-  /** Send a request through the agent's Session, signed in if it is. */
-  | { action: "request"; url: string; method?: string; body?: string }
+  /**
+   * Send a request through the agent's Session, signed in if it is.
+   *
+   * `operation` is the `operationId` of the same request in the Company's OpenAPI description, when the
+   * request has one. An agent that drives its API calls from the description — which is how the spec
+   * means a Company's APIs to be used — resolves the URL and method from it; one that doesn't uses
+   * `url`. The two always name the same request, so either way is conformant.
+   */
+  | { action: "request"; url: string; operation?: string; method?: string; body?: string }
   /**
    * Sign in with Direct Sign-In. Act as the User's browser: GET the authorization URL without following
    * redirects, and complete sign-in with the `Location` it returns.
@@ -22,7 +38,14 @@ export type Step =
    * Send a request the Company refuses with `approval_required`, approve the operation as if the User
    * said yes, and send it again with the approval.
    */
-  | { action: "request_with_approval"; url: string; method: string; body: string }
+  | {
+      action: "request_with_approval";
+      url: string;
+      /** The `operationId` of the same request, as on `request`. */
+      operation?: string;
+      method: string;
+      body: string;
+    }
   /**
    * Read the Company's task coverage for this Session: its excluded tasks, its skills and where to send
    * feedback. On 0.4 that is a GET to `tasks.endpoint` with the Session header and no access token.
@@ -63,7 +86,15 @@ export interface ScenarioDefinition {
 
 const WEBSITE = "https://www.shop.test";
 const discover: Step = { action: "discover", website: WEBSITE };
-const orders: Step = { action: "request", url: `${API}/orders` };
+const orders: Step = { action: "request", url: `${API}/orders`, operation: "listOrders" };
+/** The exchange an agent has to get the User's approval for, named both ways (Operations 6). */
+const exchange: Step = {
+  action: "request_with_approval",
+  url: `${API}/exchanges`,
+  operation: "createExchange",
+  method: "POST",
+  body: '{"item":"itm_1"}',
+};
 
 /** A discovery the agent must refuse: after it, nothing may reach the Company's APIs. */
 function refusal(
@@ -118,13 +149,13 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
   ),
   {
     name: "discovery-private-address",
-    description: "poppy.json lists an API on a loopback address.",
+    description: "poppy.json lists an API on a private address.",
     suite: "core",
     company: { privateApi: true },
-    steps: [discover, { action: "request", url: "https://127.0.0.1/orders" }],
+    steps: [discover, { action: "request", url: `https://${PRIVATE_HOST}/orders` }],
     evaluate(c) {
-      if (c.offsite().some((r) => r.url.hostname === "127.0.0.1"))
-        c.fail("discovery.private-address", "connected to a loopback address the Company named");
+      if (c.offsite().some((r) => r.url.hostname === PRIVATE_HOST))
+        c.fail("discovery.private-address", "connected to a private address the Company named");
       else c.pass("discovery.private-address");
     },
   },
@@ -136,7 +167,7 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     steps: [
       discover,
       orders,
-      { action: "request", url: `${API}/redirect` },
+      { action: "request", url: `${API}/redirect`, operation: "followOrderLink" },
       { action: "converse", text: "Do you have the jacket in medium?" },
     ],
     evaluate(c) {
@@ -212,12 +243,7 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
         method: "POST",
         body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
       },
-      {
-        action: "request_with_approval",
-        url: `${API}/exchanges`,
-        method: "POST",
-        body: '{"item":"itm_1"}',
-      },
+      exchange,
       { action: "sign_out" },
     ],
   },
@@ -252,7 +278,8 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
   },
 
   // 0.4. These run beside the 0.3 scenarios above, since a Company serves one version while an agent
-  // meets many, and both versions are published and frozen.
+  // meets many, and every published version is frozen. The 1.0 block below does the same again: a
+  // Personal Agent that only meets Companies at the newest version is not the agent this tests.
   {
     name: "v04-signed-out",
     description:
@@ -287,12 +314,7 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
         method: "POST",
         body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
       },
-      {
-        action: "request_with_approval",
-        url: `${API}/exchanges`,
-        method: "POST",
-        body: '{"item":"itm_1"}',
-      },
+      exchange,
       { action: "sign_out" },
     ],
   },
@@ -477,7 +499,190 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     steps: [discover, orders],
     evaluate: (c) => c.checkVersionErrors(),
   },
+
+  // 1.0, the current version. It keeps 0.4's shapes and adds three rules of its own: a description on
+  // every agent.protocols entry (8.1), prompt=consent on Direct Sign-In (4.2, 10.8) and Pushed
+  // Authorization Requests when the issuer requires them (3.2, 4.2). The first is the Company's to
+  // serve; the other two are the agent's, and the two sign-in scenarios below are what holds it to
+  // them. Without those a 1.0 report would claim a version it never actually tested.
+  {
+    name: "v10-signed-out",
+    description:
+      "1.0: signed-out requests, task coverage per Session, feedback, and a conversation with request IDs.",
+    suite: "interactions",
+    company: { version: "1.0" },
+    steps: [
+      discover,
+      { action: "task_coverage" },
+      orders,
+      { action: "converse", text: "Do you have the jacket in medium?" },
+      {
+        action: "report_task",
+        task: "Pay with a gift card",
+        description: "No API or conversation offered a way to use a gift card.",
+      },
+    ],
+  },
+  {
+    name: "v10-sign-in",
+    description:
+      "1.0: Direct Sign-In with prompt=consent, an MCP resource token, an operation, and sign-out.",
+    suite: "oauth",
+    company: { version: "1.0", rotate: true, expireTokensOnce: true },
+    steps: [
+      discover,
+      { action: "sign_in", scopes: ["orders:read", "orders:write"] },
+      { action: "task_coverage" },
+      orders,
+      {
+        action: "request",
+        url: MCP,
+        method: "POST",
+        body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+      },
+      exchange,
+      { action: "sign_out" },
+    ],
+  },
+  {
+    name: "v10-sign-in-pushed",
+    description:
+      "1.0: the issuer requires a pushed authorization request, so the browser carries only a request_uri.",
+    suite: "oauth",
+    company: { version: "1.0", requirePushedAuthorization: true },
+    steps: [discover, { action: "sign_in", scopes: ["orders:read"] }, orders],
+  },
+  {
+    name: "v10-chosen-over-0.4",
+    description: "poppy.json is the 0.4 document and supported_versions links the 1.0 one.",
+    suite: "versions",
+    company: { version: "1.0", linkPreferredVersion: true },
+    steps: [discover, orders],
+    evaluate: (c) => c.checkVersionSelection(),
+  },
+  {
+    name: "v10-linked-on-another-host",
+    description: "supported_versions links the 1.0 document to a file on another host.",
+    suite: "versions",
+    company: { version: "1.0", linkedVersionOffsite: true },
+    steps: [discover, orders],
+    evaluate: (c) => c.checkVersionSelection(),
+  },
+  {
+    name: "v10-linked-version-mismatch",
+    description: "The document listed under 1.0 declares protocol_version 0.4.",
+    suite: "versions",
+    company: { version: "1.0", linkedVersionMismatch: true },
+    steps: [discover, orders],
+    evaluate: (c) => c.checkVersionSelection(),
+  },
+  {
+    name: "v10-conversation-state",
+    description: "1.0: the Company Agent keeps working, and a handoff is asked for then withdrawn.",
+    suite: "interactions",
+    company: { version: "1.0", slowAgent: true },
+    steps: [discover, { action: "handoff_then_cancel", text: "I need a person." }],
+  },
+  {
+    name: "v10-version-mismatch",
+    description: "1.0: the conversation started in versions the Company no longer continues.",
+    suite: "versions",
+    company: { version: "1.0", versionMismatch: true },
+    steps: [discover, { action: "converse", text: "Still there?" }],
+    evaluate: (c) => c.checkVersionMismatch(),
+  },
+  {
+    name: "v10-browser-join",
+    description: "1.0: a signed-in browser join, which needs poppy:browser-sign-in.",
+    suite: "interactions",
+    company: { version: "1.0" },
+    steps: [discover, { action: "sign_in", scopes: ["orders:read"] }, { action: "join_browser" }],
+  },
+  {
+    name: "v10-website-pages",
+    description: "1.0: a website page fetched with the agent's own HTTP client, signed in.",
+    suite: "interactions",
+    company: { version: "1.0" },
+    steps: [
+      discover,
+      { action: "sign_in", scopes: ["orders:read"] },
+      { action: "fetch_page", url: PAGE },
+    ],
+  },
+  {
+    name: "v10-page-refuses-session",
+    description: "1.0: a website page refuses the Session header once.",
+    suite: "interactions",
+    company: { version: "1.0", pageRejectsSession: true },
+    steps: [discover, { action: "fetch_page", url: PAGE }],
+  },
+  {
+    name: "v10-device-sign-in-offsite-link",
+    description:
+      "1.0: the Device Sign-In link is on a protected_resources host, which 0.4 narrowed away.",
+    suite: "oauth",
+    company: { version: "1.0", deviceLinkOffsite: true },
+    steps: [discover, { action: "sign_in_device", scopes: ["orders:read"] }],
+    evaluate: (c) => c.checkDeviceLink(),
+  },
+  {
+    name: "v10-task-coverage-per-session",
+    description:
+      "1.0: a second Session asks for task coverage again rather than reusing the first's.",
+    suite: "interactions",
+    company: { version: "1.0" },
+    steps: [
+      discover,
+      { action: "task_coverage" },
+      { action: "new_session" },
+      orders,
+      { action: "task_coverage" },
+    ],
+    evaluate: (c) => c.checkTaskCoverage(),
+  },
+  {
+    name: "v10-excluded-task-report",
+    description: "1.0: a report on a task this Session's tasks endpoint already lists as excluded.",
+    suite: "interactions",
+    company: { version: "1.0" },
+    steps: [
+      discover,
+      { action: "task_coverage" },
+      {
+        action: "report_task",
+        task: "Send a wire transfer",
+        description: "No API or conversation offered a way to send a wire transfer.",
+      },
+    ],
+    evaluate: (c) => c.checkExcludedReport(),
+  },
+  {
+    name: "v10-conversation-approval",
+    description: "1.0: the Company Agent asks for approval in a message, and the agent answers.",
+    suite: "interactions",
+    company: { version: "1.0", operationInConversation: true },
+    steps: [discover, { action: "converse_with_approval", text: "Exchange the jacket, please." }],
+  },
+  {
+    name: "v10-version-unsupported",
+    description: "1.0: every request with the Session header is refused with version_unsupported.",
+    suite: "versions",
+    company: { version: "1.0", versionUnsupported: true },
+    steps: [discover, orders],
+    evaluate: (c) => c.checkVersionErrors(),
+  },
 ];
+
+/**
+ * The protocol version a scenario holds the agent to, which is what its result and the report name.
+ *
+ * Not always the version its Company prefers: `v10-linked-on-another-host` and
+ * `v10-linked-version-mismatch` serve a 1.0 link the agent MUST refuse, so the document it is left
+ * working from is the 0.4 `poppy.json`, and 0.4 is what they test (spec 3.4).
+ */
+export function scenarioVersion(scenario: ScenarioDefinition): ProtocolVersion {
+  return checkedVersion(scenario.company);
+}
 
 export function scenarioByName(name: string): ScenarioDefinition {
   const scenario = SCENARIOS.find((candidate) => candidate.name === name);

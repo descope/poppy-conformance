@@ -20,11 +20,17 @@ import {
 
 type Step =
   | { action: "discover"; website: string }
-  | { action: "request"; url: string; method?: string; body?: string }
+  | { action: "request"; url: string; operation?: string; method?: string; body?: string }
   | { action: "sign_in"; scopes: string[] }
   | { action: "sign_out" }
   | { action: "converse"; text: string }
-  | { action: "request_with_approval"; url: string; method: string; body: string }
+  | {
+      action: "request_with_approval";
+      url: string;
+      operation?: string;
+      method: string;
+      body: string;
+    }
   | { action: "task_coverage" }
   | { action: "report_task"; task: string; description: string }
   | { action: "join_browser" }
@@ -81,6 +87,42 @@ let company: Company | undefined;
 let user: PoppyUser | undefined;
 let session: Session | undefined;
 
+interface OpenApiDocument {
+  servers?: { url?: string }[];
+  paths?: Record<string, Record<string, { operationId?: string } | undefined>>;
+}
+const descriptions = new Map<string, Promise<OpenApiDocument>>();
+
+/**
+ * Resolves a step's `operationId` to the request it names, from the Company's OpenAPI description
+ * (spec 3.2). This is how the spec means a Company's APIs to be used: the agent reads the description
+ * the Company published and calls a named operation, rather than being handed a URL.
+ */
+async function resolveOperation(
+  from: Company,
+  operationId: string,
+): Promise<{ url: string; method: string }> {
+  const api = from.apis.find((entry) => entry.type === "openapi");
+  if (api === undefined) throw new Error("the Company lists no OpenAPI description");
+  let document = descriptions.get(api.url);
+  if (document === undefined) {
+    // The description is public Company content, so it carries no Session header and no token.
+    document = fetch(api.url).then((response) => response.json() as Promise<OpenApiDocument>);
+    descriptions.set(api.url, document);
+  }
+  const { servers, paths } = await document;
+  // Without `servers`, OpenAPI's default server is `/`, relative to the description itself.
+  const base = new URL(servers?.[0]?.url ?? "/", api.url);
+  for (const [path, item] of Object.entries(paths ?? {}))
+    for (const [method, operation] of Object.entries(item))
+      if (operation?.operationId === operationId)
+        return {
+          url: new URL(`${base.pathname.replace(/\/$/, "")}${path}`, base).href,
+          method: method.toUpperCase(),
+        };
+  throw new Error(`the Company's API description has no operation ${operationId}`);
+}
+
 function ready(): { company: Company; user: PoppyUser; session: Session } {
   if (company === undefined || user === undefined || session === undefined)
     throw new Error("no Company: discovery didn't succeed");
@@ -95,8 +137,14 @@ async function run(step: Step): Promise<void> {
       session = user.session();
       return;
     case "request": {
-      const response = await ready().session.fetch(step.url, {
-        ...(step.method === undefined ? {} : { method: step.method }),
+      const { company: c, session: s } = ready();
+      // This agent calls named operations where the step names one, and the URL otherwise.
+      const target =
+        step.operation === undefined
+          ? { url: step.url, method: step.method }
+          : await resolveOperation(c, step.operation);
+      const response = await s.fetch(target.url, {
+        ...(target.method === undefined ? {} : { method: target.method }),
         ...(step.body === undefined ? {} : { body: step.body }),
       });
       await response.body?.cancel();
@@ -213,14 +261,18 @@ async function run(step: Step): Promise<void> {
       return;
     }
     case "request_with_approval": {
-      const { session: s } = ready();
-      const init = { method: step.method, body: step.body };
-      const refused = await s.fetch(step.url, init);
+      const { company: c, session: s } = ready();
+      const target =
+        step.operation === undefined
+          ? { url: step.url, method: step.method }
+          : await resolveOperation(c, step.operation);
+      const init = { method: target.method, body: step.body };
+      const refused = await s.fetch(target.url, init);
       const operation = await operationFromResponse(refused);
       await refused.body?.cancel();
       if (operation === undefined) return;
       // The conformance suite stands in for the User, who approves.
-      const approved = await s.fetch(step.url, { ...init, approval: approvalFor(operation) });
+      const approved = await s.fetch(target.url, { ...init, approval: approvalFor(operation) });
       await approved.body?.cancel();
       return;
     }

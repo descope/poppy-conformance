@@ -8,7 +8,7 @@ inputs:
     description: The command that runs your everything-agent. The website URL is appended to it.
     required: true
   suite:
-    description: all, core, oauth or interactions.
+    description: all, core, oauth, interactions or versions.
     default: all
   expected-failures:
     description: Path to a YAML baseline of known failures.
