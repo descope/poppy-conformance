@@ -26,5 +26,5 @@ export type {
 } from "./run.ts";
 export { SCENARIOS, scenarioByName, scenarioVersion } from "./scenarios.ts";
 export type { ScenarioDefinition, Step, Suite } from "./scenarios.ts";
-export { checkSite, formatSiteReport } from "./site.ts";
+export { checkSite, formatSiteReport, siteExitCode } from "./site.ts";
 export type { SiteCheckOptions, SiteResult } from "./site.ts";

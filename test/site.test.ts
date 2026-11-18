@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { compatible, SUPPORTED_PROTOCOL_VERSIONS } from "../src/internal/poppy.ts";
-import { checkSite, formatSiteReport, NEWEST_VERSION, type SiteResult } from "../src/site.ts";
+import {
+  checkSite,
+  formatSiteReport,
+  NEWEST_VERSION,
+  siteExitCode,
+  type SiteResult,
+} from "../src/site.ts";
 
 const ORIGIN = "https://shop.test";
 const ISSUER = "https://auth.test/v1/apps/shop";
@@ -880,5 +886,30 @@ describe("version selection from 1.0 (spec 3.4)", () => {
     documents[`${ORIGIN}/poppy-next.json`] = { ...doc, protocol_version: NEWER_MINOR };
     const results = await check(documents);
     expect(byId(results, "discovery.version-current")?.ok).toBe(true);
+  });
+});
+
+describe("siteExitCode", () => {
+  function result(level: SiteResult["level"], ok: boolean): SiteResult {
+    return { id: "x", level, cite: "3.1", ok, detail: "" };
+  }
+
+  it("is 0 for a site with nothing failing", () => {
+    expect(siteExitCode([result("MUST", true), result("SHOULD", true)])).toBe(0);
+  });
+
+  it("is 1 for a failed MUST", () => {
+    expect(siteExitCode([result("MUST", false), result("SHOULD", true)])).toBe(1);
+  });
+
+  it("is 0 for a failed SHOULD, which is reported and does not fail the run", () => {
+    expect(siteExitCode([result("MUST", true), result("SHOULD", false)])).toBe(0);
+  });
+
+  it("is 0 for no results at all, rather than treating an empty run as a failure", () => {
+    // checkSite returns at least one result for every input it accepts, so this is a guard on the
+    // shape of the rule and not a case the CLI reaches: `some` on an empty list is false, and that
+    // is the answer wanted here, not an accident worth inverting later.
+    expect(siteExitCode([])).toBe(0);
   });
 });

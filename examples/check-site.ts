@@ -3,10 +3,13 @@
  *
  *   node examples/check-site.ts example.com
  *
+ * The CLI does the same thing — `poppy-conformance site example.com` — so this file is here to show
+ * the library being called directly, for tooling that wants the results rather than the report.
+ *
  * Read-only: it GETs public metadata documents and nothing else, so it is safe to point at a
  * production domain. Exits non-zero when a MUST fails, which is what a CI step wants.
  */
-import { checkSite, formatSiteReport } from "../src/index.ts";
+import { checkSite, formatSiteReport, siteExitCode } from "../src/index.ts";
 
 const site = process.argv[2];
 if (site === undefined) throw new Error("usage: node examples/check-site.ts <domain>");
@@ -14,5 +17,4 @@ if (site === undefined) throw new Error("usage: node examples/check-site.ts <dom
 const results = await checkSite(site);
 console.log(formatSiteReport(site, results));
 
-const failedMust = results.filter((result) => !result.ok && result.level === "MUST");
-process.exitCode = failedMust.length > 0 ? 1 : 0;
+process.exitCode = siteExitCode(results);
