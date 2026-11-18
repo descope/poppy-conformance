@@ -291,10 +291,10 @@ pnpm run conformance # the CLI against the reference agent in examples/
 `@descope/poppy-agent` is a **devDependency only** — the published package does not depend on the
 SDK it tests. It is used by `test/conformance.test.ts` and `examples/conformance-agent.ts`, which
 need a real Personal Agent to drive. Until the SDK is on npm it is pinned to
-`vendor/descope-poppy-agent-0044fdb.tgz`, built from `descope/poppy-js` at commit `0044fdb`:
+`vendor/descope-poppy-agent-0044fdb.tgz`, built from `descope/poppy-agent` at commit `0044fdb`:
 
 ```bash
-git clone https://github.com/descope/poppy-js && cd poppy-js && git checkout 0044fdb
+git clone https://github.com/descope/poppy-agent && cd poppy-agent && git checkout 0044fdb
 pnpm install && pnpm run build && pnpm pack
 ```
 
