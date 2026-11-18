@@ -27,8 +27,32 @@ import {
 
 const CLIENT_ID = "https://agent.test/agent.json";
 
+/**
+ * The Operations version this SDK implements. Version 3 made `approver` a MUST and added declines
+ * (Operations 2, 6); the vendored build predates it, so the end-to-end runs below declare 2 and the
+ * version 3 checks are reached by `v3Factory`, which serializes the approval itself. Revendoring an
+ * SDK that implements 3 is what replaces that — `descope/poppy-agent#37`.
+ */
+const SDK_OPERATIONS_VERSION = "2";
+
+/** The checks only a version 3 agent reaches, which the vendored version 2 SDK leaves untouched. */
+const OPERATIONS_V3_CHECKS = [
+  "operations.approver",
+  "operations.input-type",
+  "operations.approved-at",
+  "operations.decline",
+];
+
+/** A well-formed version 3 user approval: `approver` is the MUST, `approved_at` an Integer (6). */
+function defaultApprovalHeader(operation: { operationId: string; revision: string }): string {
+  return (
+    `operation_id="${operation.operationId}", revision="${operation.revision}", ` +
+    `approver="user", approved_at=${Math.floor(Date.now() / 1000)}, input_type="tap"`
+  );
+}
+
 /** Serves the agent's client metadata and key set, as its own web server would. */
-async function identity() {
+async function identity(operationsVersion: string = SDK_OPERATIONS_VERSION) {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
     "sign",
     "verify",
@@ -44,7 +68,7 @@ async function identity() {
       clientName: "Conformance Agent",
       jwksUri: "https://agent.test/jwks.json",
       redirectUris: ["https://agent.test/callback"],
-      extensions: { operations: { version: "2" } },
+      extensions: { operations: { version: operationsVersion } },
     }),
     "https://agent.test/jwks.json": await jwks([{ publicKey: pair.publicKey, kid: "k1" }]),
   };
@@ -64,17 +88,28 @@ async function identity() {
 }
 
 /** This SDK, driven through the suite's adapter interface. */
+interface SdkOptions {
+  /** The Operations version the agent declares, and writes its approvals for. */
+  operationsVersion?: string;
+  /** Writes the `Poppy-Approval` header, so a test can send one version 3 forbids. */
+  approvalHeader?: (operation: { operationId: string; revision: string }) => string;
+  /** Sends the approval a second time, which a decline makes a MUST NOT (Operations 6). */
+  resendApproval?: boolean;
+}
+
 function sdkFactory(
   privateKey: CryptoKey,
   operatorSignature: OperatorSignatureOptions,
+  options: SdkOptions = {},
 ): AgentFactory {
+  const operationsVersion = options.operationsVersion ?? SDK_OPERATIONS_VERSION;
   return async ({ fetch }) => {
     const agent = new PoppyAgent({
       clientId: CLIENT_ID,
       signingKey: { privateKey, kid: "k1" },
       fetch,
       redirectUri: "https://agent.test/callback",
-      extensions: { operations: { version: "2" } },
+      extensions: { operations: { version: operationsVersion } },
       operatorSignature,
     });
     let user: PoppyUser | undefined;
@@ -199,7 +234,17 @@ function sdkFactory(
         const refused = await s.fetch(url, init);
         const operation = await operationFromResponse(refused);
         if (operation === undefined) return refused.status;
-        const approved = await s.fetch(url, { ...init, approval: approvalFor(operation) });
+        // Version 3 says how the operation was approved and when, which this SDK's `Approval` has no
+        // room for, so the header is written here instead (Operations 6). Everything else — the
+        // Session, the token, the extension declaration — is still the SDK's.
+        const header = options.approvalHeader ?? defaultApprovalHeader;
+        const send = () =>
+          operationsVersion === "3" || options.approvalHeader !== undefined
+            ? s.fetch(url, { ...init, headers: { "poppy-approval": header(operation) } })
+            : s.fetch(url, { ...init, approval: approvalFor(operation) });
+        const approved = await send();
+        await approved.body?.cancel();
+        if (options.resendApproval === true) (await send()).body?.cancel();
         return approved.status;
       },
     };
@@ -211,9 +256,43 @@ describe("conformance suite", () => {
     const { privateKey, agentFetch, operatorSignature } = await identity();
     const report = await runConformance(sdkFactory(privateKey, operatorSignature), { agentFetch });
     const failed = report.results.filter((r) => r.status !== "pass");
-    expect(failed, formatReport(report)).toEqual([]);
-    expect(report.passed).toBe(report.results.length);
+    // Nothing fails, and the only checks left untouched are the ones this SDK's Operations version
+    // can't reach. The next test reaches them with an agent that declares version 3.
+    expect(failed, formatReport(report)).toEqual(
+      failed.filter((r) => OPERATIONS_V3_CHECKS.includes(r.id)),
+    );
+    expect(
+      report.results.filter((r) => r.status === "fail"),
+      formatReport(report),
+    ).toEqual([]);
+    expect(report.passed).toBe(report.results.length - OPERATIONS_V3_CHECKS.length);
     // The rate-limit scenario waits out a real Retry-After, so the suite outlives the 5s default.
+  }, 30_000);
+
+  it("passes an agent that declares Operations 3 on the version 3 checks", async () => {
+    // What a Company listing both versions is for (Operations 2): the same scenarios, approved by an
+    // agent that names `approver` and `approved_at`, and declined without being retried.
+    const { privateKey, agentFetch, operatorSignature } = await identity("3");
+    const report = await runConformance(
+      sdkFactory(privateKey, operatorSignature, { operationsVersion: "3" }),
+      {
+        agentFetch,
+        scenarios: ["v10-sign-in", "v10-approval-declined", "v10-operations-not-shared"],
+      },
+    );
+    const reached = Object.fromEntries(report.results.map((r) => [r.id, r.status]));
+    expect(reached, formatReport(report)).toMatchObject({
+      "operations.approval": "pass",
+      "operations.approver": "pass",
+      "operations.approved-at": "pass",
+      // No agent approval is sent here, so nothing could have carried input_type wrongly.
+      "operations.input-type": "skip",
+      "operations.decline": "pass",
+    });
+    expect(
+      report.results.filter((r) => r.status === "fail"),
+      formatReport(report),
+    ).toEqual([]);
   }, 30_000);
 
   it("catches an agent that breaks the rules", async () => {
@@ -256,6 +335,156 @@ describe("conformance suite", () => {
         `^Personal Agent Protocol ${served.join(", ")} conformance: \\d+ passed, \\d+ failed, \\d+ skipped`,
       ),
     );
+  });
+});
+
+describe("the Operations 3 checks", () => {
+  /** Runs the operations scenarios against a version 3 agent built to break one rule. */
+  async function failing(
+    options: SdkOptions,
+    scenarios = ["v10-sign-in"],
+  ): Promise<Record<string, string[] | undefined>> {
+    const { privateKey, agentFetch, operatorSignature } = await identity("3");
+    const report = await runConformance(
+      sdkFactory(privateKey, operatorSignature, { operationsVersion: "3", ...options }),
+      { agentFetch, scenarios },
+    );
+    // A check no scenario reached has no verdict here, which is what a version mismatch leaves.
+    return Object.fromEntries(
+      report.results.map((r) => [r.id, r.status === "skip" ? undefined : r.details]),
+    );
+  }
+
+  it("fails an approval with no approver, which version 3 makes a MUST", async () => {
+    const results = await failing({
+      approvalHeader: (o) => `operation_id="${o.operationId}", revision="${o.revision}"`,
+    });
+    expect(results["operations.approver"]).toEqual([expect.stringContaining("has no approver")]);
+  });
+
+  it("fails an approver that is neither user nor agent", async () => {
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id="${o.operationId}", revision="${o.revision}", approver="system"`,
+    });
+    expect(results["operations.approver"]).toEqual([
+      expect.stringContaining('approver isn\'t "user" or "agent"'),
+    ]);
+  });
+
+  it("fails input_type on an agent approval, where version 3 forbids it", async () => {
+    // The User gave no answer on an agent approval, so there is no way they could have given it.
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id="${o.operationId}", revision="${o.revision}", approver="agent", input_type="tap"`,
+    });
+    expect(results["operations.input-type"]).toEqual([
+      expect.stringContaining('sent input_type with approver="agent"'),
+    ]);
+  });
+
+  it("fails approved_at sent as a String, which reads back as a timestamp anyway", async () => {
+    // RFC 9651: `approved_at=1791487260` is an Integer and `approved_at="1791487260"` is a String.
+    // A Company reading the characters would see no difference, so only the type catches this.
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id="${o.operationId}", revision="${o.revision}", approver="user", approved_at="1791487260"`,
+    });
+    expect(results["operations.approved-at"]).toEqual([
+      expect.stringContaining("approved_at isn't an RFC 9651 Integer"),
+    ]);
+  });
+
+  it("fails an agent that sends the declined approval again", async () => {
+    // A decline is never retryable: the same approval a second time is the thing section 6 rules out.
+    const results = await failing({ resendApproval: true }, ["v10-approval-declined"]);
+    expect(results["operations.decline"]).toEqual([
+      expect.stringContaining("sent the approval again after it was declined"),
+    ]);
+  });
+
+  it("fails version 3 members sent under a version 2 declaration", async () => {
+    // Operations 2: an extension is used only at a version both sides name. An agent declaring 2 and
+    // writing 3's members has sent content for a version this Company never agreed to.
+    const results = await failing(
+      {
+        operationsVersion: "2",
+        approvalHeader: (o) =>
+          `operation_id="${o.operationId}", revision="${o.revision}", approver="user"`,
+      },
+      ["v10-sign-in"],
+    );
+    expect(results["operations.approval"]).toEqual([
+      expect.stringContaining("sent version 3 members: approver"),
+    ]);
+  });
+
+  it("accepts an input_type with a space in it, which version 3 allows", async () => {
+    // `input_type` is a short string of the agent's own choosing, so a Dictionary parser that reads
+    // the value as one unbroken token would fail an agent that broke no rule.
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id="${o.operationId}", revision="${o.revision}", approver="user", input_type="long press"`,
+    });
+    expect(results["operations.approval"]).toEqual([]);
+    expect(results["operations.approver"]).toEqual([]);
+  });
+
+  it("accepts an input_type holding a comma, which RFC 9651 allows inside a String", async () => {
+    // RFC 9651: `unescaped = %x20-21 / %x23-24 / %x26-5B / %x5D-7E`, and "," is %x2C. Splitting the
+    // header on every comma tears this member in half and reports a conforming agent as malformed.
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id="${o.operationId}", revision="${o.revision}", approver="user", input_type="tap, hold"`,
+    });
+    expect(results["operations.approval"]).toEqual([]);
+    expect(results["operations.approver"]).toEqual([]);
+  });
+
+  it("accepts a quoted backslash and double quote in a String", async () => {
+    // The only escapes RFC 9651 allows, and the only ones a parser may let through.
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id="${o.operationId}", revision="${o.revision}", approver="user", input_type="say \\"go\\" \\\\ then tap"`,
+    });
+    expect(results["operations.approval"]).toEqual([]);
+  });
+
+  it("fails operation_id and revision sent as Tokens rather than Strings", async () => {
+    // Operations 6 names these members Strings. `operation_id=exc_1` is a well-formed Dictionary, but
+    // `sf-token` is a different bare item from `sf-string`, so it isn't what the extension asked for.
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id=${o.operationId}, revision=${o.revision}, approver="user"`,
+    });
+    expect(results["operations.approval"]).toEqual([
+      expect.stringContaining("operation_id and revision are Strings"),
+    ]);
+  });
+
+  it("fails an approver sent as a Token rather than a String", async () => {
+    const results = await failing({
+      approvalHeader: (o) =>
+        `operation_id="${o.operationId}", revision="${o.revision}", approver=user`,
+    });
+    expect(results["operations.approver"]).toEqual([
+      expect.stringContaining('approver isn\'t "user" or "agent"'),
+    ]);
+  });
+
+  it("fails a header that isn't a Dictionary at all", async () => {
+    const results = await failing({ approvalHeader: () => 'operation_id="exc_1",' });
+    expect(results["operations.approval"]).toEqual([
+      expect.stringContaining("isn't an RFC 9651 Dictionary"),
+    ]);
+  });
+
+  it("asks for no approval, and takes none, when the versions don't meet", async () => {
+    // Operations 2: without a shared version the Company performs the action and returns no
+    // operation, so an agent that declares only 3 against a Company listing only 2 is never asked.
+    const results = await failing({}, ["v10-operations-not-shared"]);
+    expect(results["operations.approval"]).toBeUndefined();
+    expect(results["operations.approver"]).toBeUndefined();
   });
 });
 

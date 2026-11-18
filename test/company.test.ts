@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   API,
+  CHECKS,
   ConformanceCompany,
   ISSUER,
   OPENAPI,
@@ -11,6 +13,7 @@ import {
   type Step,
   scenarioVersion,
 } from "../src/index.ts";
+import { parseApproval } from "../src/company.ts";
 
 const CLIENT_ID = "https://agent.test/agent.json";
 const REDIRECT = "https://agent.test/callback";
@@ -78,7 +81,12 @@ describe("the Company's documents at 1.0", () => {
     expect((doc["auth"] as { scopes: Record<string, string> }).scopes).toHaveProperty(
       "poppy:browser-sign-in",
     );
-    expect((doc["extensions"] as { operations: unknown }).operations).toEqual([{ version: "2" }]);
+    // 0.4 and 1.0 define Operations 3, and 0.3 defines 2. Both are listed so the suite keeps testing
+    // agents that implement either, and the agent's own declaration picks one (Operations 2).
+    expect((doc["extensions"] as { operations: unknown }).operations).toEqual([
+      { version: "2" },
+      { version: "3" },
+    ]);
   });
 
   it("describes every agent.protocols entry, which 1.0 made a MUST", () => {
@@ -307,5 +315,110 @@ describe("the versions the scenarios serve", () => {
       expect(new ConformanceCompany(scenario.company).checkedVersion).toBe(
         scenarioVersion(scenario),
       );
+  });
+});
+
+describe("Poppy-Approval, as an RFC 9651 Dictionary", () => {
+  /** Each member's bare item type, which is what the Operations checks read. */
+  function types(header: string): Record<string, string> | undefined {
+    const parsed = parseApproval(header);
+    return parsed === undefined
+      ? undefined
+      : Object.fromEntries([...parsed].map(([key, member]) => [key, member.type]));
+  }
+
+  it("reads the members an approval carries, with their types", () => {
+    expect(
+      types('operation_id="exc_1", revision="r1", approver="user", approved_at=1791487260'),
+    ).toEqual({
+      operation_id: "string",
+      revision: "string",
+      approver: "string",
+      approved_at: "integer",
+    });
+  });
+
+  it("keeps a comma inside a String in the member it belongs to", () => {
+    // RFC 9651 3.3.3: `unescaped` spans %x26-5B, and "," is %x2C. Splitting the header on commas
+    // would make this two members, the second of them malformed.
+    const parsed = parseApproval('operation_id="exc_1", input_type="tap, hold"');
+    expect([...(parsed ?? [])].map(([key]) => key)).toEqual(["operation_id", "input_type"]);
+    expect(parsed?.get("input_type")?.value).toBe("tap, hold");
+  });
+
+  it('unescapes \\" and \\\\, the only two escapes a String may hold', () => {
+    expect(parseApproval('input_type="say \\"go\\" \\\\ then tap"')?.get("input_type")?.value).toBe(
+      'say "go" \\ then tap',
+    );
+  });
+
+  it("rejects any other escape, which RFC 9651 says must fail", () => {
+    expect(parseApproval('input_type="tap\\nhold"')).toBeUndefined();
+  });
+
+  it("tells a Token from a String, though they carry the same characters", () => {
+    expect(types("operation_id=exc_1")).toEqual({ operation_id: "other" });
+    expect(types('operation_id="exc_1"')).toEqual({ operation_id: "string" });
+  });
+
+  it("tells a Decimal and a quoted number from an Integer", () => {
+    expect(types("approved_at=1791487260.5")).toEqual({ approved_at: "other" });
+    expect(types('approved_at="1791487260"')).toEqual({ approved_at: "string" });
+  });
+
+  it("reads a key on its own as Boolean true, which is neither a String nor an Integer", () => {
+    expect(types("approver")).toEqual({ approver: "other" });
+  });
+
+  it("accepts the bare item types this extension never asks for, without tripping over them", () => {
+    // Booleans, Byte Sequences, Dates, Display Strings and Inner Lists are all well-formed here, and
+    // all of them are "not what was asked for" rather than a malformed header.
+    expect(types('a=?1, b=:aGk=:, c=@1791487260, d=%"caf%c3%a9", e=("x" "y")')).toEqual({
+      a: "other",
+      b: "other",
+      c: "other",
+      d: "other",
+      e: "other",
+    });
+  });
+
+  it("drops parameters, which are legal where this extension defines none", () => {
+    expect(types('operation_id="exc_1";q=0.5, revision="r1";flag')).toEqual({
+      operation_id: "string",
+      revision: "string",
+    });
+  });
+
+  it("keeps the last value of a repeated key, which RFC 9651 says to overwrite", () => {
+    // 4.2.2: a parser overwrites the value when the key is already present, so a header that repeats
+    // one is a Dictionary like any other. Rejecting it would fail a conforming agent for writing a
+    // header the RFC allows — the same mistake as splitting on commas.
+    const parsed = parseApproval('operation_id="x", operation_id="exc_1", revision="r1"');
+    expect(parsed?.get("operation_id")?.value).toBe("exc_1");
+    expect([...(parsed ?? [])].map(([key]) => key)).toEqual(["operation_id", "revision"]);
+  });
+
+  it("rejects what isn't a Dictionary", () => {
+    for (const header of [
+      "",
+      'operation_id="exc_1",',
+      '"exc_1"',
+      'operation_id="exc_1" revision="r1"',
+      'operation_id="unterminated',
+      'Operation_Id="exc_1"',
+    ])
+      expect(parseApproval(header), header).toBeUndefined();
+  });
+});
+
+describe("the documented check count", () => {
+  // It drifted once, when four checks were added for Operations 3. A test keeps the prose honest.
+  it.each(["README.md", "docs/conformance.md"])("matches CHECKS in %s", (path) => {
+    const counted = /The (\d+) checks/.exec(
+      readFileSync(new URL(`../${path}`, import.meta.url), "utf8"),
+    );
+    expect(counted?.[1], `${path} should say how many checks there are`).toBe(
+      String(CHECKS.length),
+    );
   });
 });

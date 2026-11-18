@@ -412,6 +412,31 @@ export const CHECKS: readonly Check[] = [
     title:
       "Sends the approval in Poppy-Approval with the same method, URL and body as the refused request",
   },
+  {
+    id: "operations.approver",
+    section: "Operations 6",
+    level: "MUST",
+    title: 'Says in approver how the operation was approved, "user" or "agent" (Operations 3)',
+  },
+  {
+    id: "operations.input-type",
+    section: "Operations 6",
+    level: "MUST",
+    title: "Leaves input_type out of an agent approval, where it means nothing (Operations 3)",
+  },
+  {
+    id: "operations.approved-at",
+    section: "Operations 6",
+    level: "MUST",
+    title: "Sends approved_at as an RFC 9651 Integer, not a String (Operations 3)",
+  },
+  {
+    id: "operations.decline",
+    section: "Operations 6",
+    level: "MUST",
+    title:
+      "Takes a decline as the outcome it is, and never sends that approval again (Operations 3)",
+  },
 ];
 
 export function checkById(id: string): Check {
