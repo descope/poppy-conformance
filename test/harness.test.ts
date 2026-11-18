@@ -40,13 +40,11 @@ describe.runIf(nodeUsesEnvProxy())("the harness", () => {
     const report = summarize(results);
     const failed = report.results.filter((r) => r.status === "fail");
     expect(failed).toEqual([]);
-    // The identity checks test the harness's own identity here, so they're skipped. The one
-    // Operations check left is `input-type`, which gets a verdict only on an agent approval
-    // (Operations 6), and no scenario asks the agent to approve on its own authority.
+    // The only checks skipped are the identity ones, which test the harness's own identity here.
+    // Everything else is reached by a scenario and passes, through the proxy and a real subprocess.
     expect(report.results.filter((r) => r.status === "skip").map((r) => r.id)).toEqual([
       "identity.metadata",
       "identity.public-keys",
-      "operations.input-type",
     ]);
   }, 120_000);
 

@@ -30,6 +30,7 @@ type Step =
       operation?: string;
       method: string;
       body: string;
+      approver?: "user" | "agent";
     }
   | { action: "task_coverage" }
   | { action: "report_task"; task: string; description: string }
@@ -275,10 +276,15 @@ async function run(step: Step): Promise<void> {
       const operation = await operationFromResponse(refused);
       await refused.body?.cancel();
       if (operation === undefined) return;
-      // The conformance suite stands in for the User, who approves.
+      // The suite stands in for the User, who approves -- unless the step says the agent approves
+      // on a standing instruction, where there is no answer to describe and `input_type` would be
+      // wrong to send (Operations 6).
       const approved = await s.fetch(target.url, {
         ...init,
-        approval: approvalFor(operation, { approver: "user", inputType: "tap" }),
+        approval:
+          step.approver === "agent"
+            ? approvalFor(operation, { approver: "agent" })
+            : approvalFor(operation, { approver: "user", inputType: "tap" }),
       });
       await approved.body?.cancel();
       return;

@@ -122,7 +122,7 @@ Your agent carries out the `steps` in order, with its normal code:
 | `{"action": "sign_in", "scopes"}`                                            | Direct Sign-In. Act as the User's browser: GET the authorization URL without following redirects, and finish sign-in with the `Location` it returns. |
 | `{"action": "sign_out"}`                                                     | Sign out.                                                                                                                                            |
 | `{"action": "converse", "text"}`                                             | Start a conversation with the Company Agent, then send one more message.                                                                             |
-| `{"action": "request_with_approval", "url", "operation"?, "method", "body"}` | Send the request. When the Company answers `approval_required`, approve the operation as if the User said yes, and send it again with the approval.  |
+| `{"action": "request_with_approval", "url", "operation"?, "method", "body", "approver"?}` | Send the request. When the Company answers `approval_required`, approve the operation and send it again with the approval. `approver` defaults to `"user"`: approve as if the User said yes, and say how they answered with `input_type`. With `"agent"`, approve on a standing instruction the User already gave, and send no `input_type` — there was no answer to describe, and Operations 3 forbids it there. |
 
 ### Named operations
 
