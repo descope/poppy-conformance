@@ -389,6 +389,15 @@ describe("Poppy-Approval, as an RFC 9651 Dictionary", () => {
     });
   });
 
+  it("keeps the last value of a repeated key, which RFC 9651 says to overwrite", () => {
+    // 4.2.2: a parser overwrites the value when the key is already present, so a header that repeats
+    // one is a Dictionary like any other. Rejecting it would fail a conforming agent for writing a
+    // header the RFC allows — the same mistake as splitting on commas.
+    const parsed = parseApproval('operation_id="x", operation_id="exc_1", revision="r1"');
+    expect(parsed?.get("operation_id")?.value).toBe("exc_1");
+    expect([...(parsed ?? [])].map(([key]) => key)).toEqual(["operation_id", "revision"]);
+  });
+
   it("rejects what isn't a Dictionary", () => {
     for (const header of [
       "",
@@ -397,7 +406,6 @@ describe("Poppy-Approval, as an RFC 9651 Dictionary", () => {
       'operation_id="exc_1" revision="r1"',
       'operation_id="unterminated',
       'Operation_Id="exc_1"',
-      'operation_id="exc_1", operation_id="exc_2"',
     ])
       expect(parseApproval(header), header).toBeUndefined();
   });

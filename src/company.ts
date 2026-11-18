@@ -301,7 +301,7 @@ export function parseApproval(header: string): Map<string, ApprovalMember> | und
   skip(" ");
   while (at < header.length) {
     const key = take(SF_KEY);
-    if (key === undefined || members.has(key)) return undefined;
+    if (key === undefined) return undefined;
     let member: ApprovalMember;
     if (header[at] === "=") {
       at++;
