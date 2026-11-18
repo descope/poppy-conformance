@@ -491,7 +491,9 @@ export async function checkSite(
       // compares the host case-insensitively and allows no path, which is what `listsDomain` does.
       const protectedResources = strings(issuerMeta.json["protected_resources"]);
       const namesDomain = protectedResources.some((entry) => {
-        const match = /^https:\/\/([^/?#:@]+)$/i.exec(entry);
+        // `:` belongs in the host: from 1.0 organization.domain carries a non-default port (spec
+        // 3.1), and `final.host` carries it too, so excluding it failed every ported Company.
+        const match = /^https:\/\/([^/?#@]+)$/i.exec(entry);
         return match?.[1]?.toLowerCase() === final.host.toLowerCase();
       });
       add(

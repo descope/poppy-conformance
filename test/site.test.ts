@@ -229,6 +229,23 @@ describe("checkSite", () => {
     expect(result?.detail).toContain("expected https://shop.test");
   });
 
+  // 1.0 is the version that put a non-default port in organization.domain (spec 3.1), so a ported
+  // Company is the thing 1.0 added, not an oddity. The host matcher excluded `:`, which failed
+  // `issuer.protected-resources` on a site configured exactly as 1.0 asks.
+  it("passes a Company served on a port, which 1.0 allows", async () => {
+    const ported = JSON.parse(
+      JSON.stringify(conformingSite()).replaceAll("https://shop.test", "https://shop.test:8443"),
+    ) as Record<string, unknown>;
+    const poppy = ported["https://shop.test:8443/.well-known/poppy.json"] as {
+      organization: { domain: string };
+    };
+    poppy.organization.domain = "shop.test:8443";
+    const results = await checkSite("shop.test:8443", { fetch: serve(ported) });
+    expect(byId(results, "issuer.protected-resources")?.ok).toBe(true);
+    // And the port didn't break the rest of the chain either.
+    expect(byId(results, "discovery.domain")?.ok).toBe(true);
+  });
+
   it("catches an issuer the domain names but whose metadata doesn't name the domain back", async () => {
     const documents = conformingSite();
     documents[AS_METADATA] = issuerMetadata({ protected_resources: ["https://other.test"] });
