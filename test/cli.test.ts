@@ -24,6 +24,31 @@ describe("parseArgs", () => {
     expect(command).toBe("site");
     expect(args).toEqual(["example.com"]);
   });
+
+  it("reads --name=value, the other form a reader types", () => {
+    expect(parseArgs(["site", "example.com", "--timeout=5000"]).flags.get("timeout")).toEqual([
+      "5000",
+    ]);
+  });
+
+  it("loses neither flag when an equals flag is followed by another", () => {
+    // Read as `--name value`, `--timeout=5000` would be a flag named `timeout=5000` holding
+    // "--verbose": the timeout would fall back to its default and --verbose would be gone, silently.
+    const { flags } = parseArgs(["agent", "--command", "echo", "--timeout=5000", "--verbose"]);
+    expect(flags.get("timeout")).toEqual(["5000"]);
+    expect(flags.has("verbose")).toBe(true);
+  });
+
+  it("rejects a value on --verbose, which takes none", () => {
+    // Reading it as true would make `--verbose=false` turn verbose output on.
+    expect(() => parseArgs(["agent", "--verbose=false"])).toThrow("--verbose takes no value");
+  });
+
+  it("rejects --timeout= rather than falling back to the default", () => {
+    expect(() =>
+      numberFlag(parseArgs(["site", "a.com", "--timeout="]).flags, "timeout", 15_000),
+    ).toThrow("is not a positive whole number");
+  });
 });
 
 describe("noArgs", () => {

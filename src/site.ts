@@ -836,7 +836,6 @@ export async function checkSite(
   return ctx.results;
 }
 
-/** A report for a person to read: failures first, since that is what the reader came for. */
 /**
  * What a set of results means for a CI step: a failed MUST fails it, a failed SHOULD is reported
  * and does not. The same rule the agent suite applies to its own report, so the two halves of this
@@ -846,6 +845,7 @@ export function siteExitCode(results: readonly SiteResult[]): number {
   return results.some((result) => !result.ok && result.level === "MUST") ? 1 : 0;
 }
 
+/** A report for a person to read: failures first, since that is what the reader came for. */
 export function formatSiteReport(subject: string, results: readonly SiteResult[]): string {
   const failed = results.filter((result) => !result.ok);
   const must = failed.filter((result) => result.level === "MUST");

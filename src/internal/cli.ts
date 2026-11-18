@@ -59,6 +59,17 @@ interface Args {
   flags: Map<string, string[]>;
 }
 
+/**
+ * `--name value` and `--name=value` both work, because a command reached with `npx` is typed by
+ * people who use whichever form they already know.
+ *
+ * The equals form is read here rather than left to fall through, because falling through is silent:
+ * `--timeout=5000` would be a flag named `timeout=5000` taking the next argument as its value, so
+ * the timeout would drop back to its default and the flag behind it would disappear, with nothing
+ * printed. `agent --command echo --timeout=5000 --verbose` ran at the default timeout and without
+ * verbose output. That is this file's own failure mode — a flag that parses to something nobody
+ * asked for — in the form a reader is most likely to type.
+ */
 export function parseArgs(argv: string[]): Args {
   const [command, ...rest] = argv;
   const args: string[] = [];
@@ -69,8 +80,18 @@ export function parseArgs(argv: string[]): Args {
       args.push(arg);
       continue;
     }
-    const name = arg.slice(2);
-    const value = name === "verbose" ? "true" : rest[++i];
+    const equals = arg.indexOf("=");
+    const name = equals === -1 ? arg.slice(2) : arg.slice(2, equals);
+    // `--timeout=` is a value, and an empty one: numberFlag rejects it rather than falling back.
+    const inline = equals === -1 ? undefined : arg.slice(equals + 1);
+    if (name === "verbose") {
+      // It takes no value, so `--verbose=false` is a mistake worth naming: silently reading it as
+      // true is the same quiet wrongness in a shorter form.
+      if (inline !== undefined) throw new Error("--verbose takes no value");
+      flags.set(name, [...(flags.get(name) ?? []), "true"]);
+      continue;
+    }
+    const value = inline ?? rest[++i];
     if (value === undefined) throw new Error(`--${name} needs a value`);
     flags.set(name, [...(flags.get(name) ?? []), value]);
   }
