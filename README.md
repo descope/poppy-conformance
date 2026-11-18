@@ -291,12 +291,15 @@ pnpm run conformance # the CLI against the reference agent in examples/
 `@descope/poppy` is a **devDependency only** — the published package does not depend on the SDK it
 tests. It is used by `test/conformance.test.ts` and `examples/conformance-agent.ts`, which need a
 real Personal Agent to drive. Until the SDK is on npm it is pinned to
-`vendor/descope-poppy-7d8c479.tgz`, built from `descope/poppy-js` at commit `7d8c479`:
+`vendor/descope-poppy-7d8c479.tgz`, built from `descope/poppy-agent` at commit `7d8c479`:
 
 ```bash
-git clone https://github.com/descope/poppy-js && cd poppy-js && git checkout 7d8c479
+git clone https://github.com/descope/poppy-agent && cd poppy-agent && git checkout 7d8c479
 pnpm install && pnpm run build && pnpm pack
 ```
 
-When `@descope/poppy` is published, replace that one line in `package.json` with a version range and
+The tarball is named `@descope/poppy` because `7d8c479` predates the repository's rename, and the
+SDK publishes as `@descope/poppy-agent`. So when it reaches npm, swapping that one line in
+`package.json` for a version range also renames the dependency, along with the imports in
+`src/internal/poppy.ts`, `test/conformance.test.ts` and `examples/conformance-agent.ts`. Then
 delete `vendor/`.
