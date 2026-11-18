@@ -1963,9 +1963,19 @@ export class ConformanceCompany {
       const hasContent = ["text", "data", "context", "extensions"].some(
         (key) => message?.[key] !== undefined,
       );
-      if (author?.type !== "agent" && author?.type !== "human") {
+      if (typeof author?.type !== "string" || author.type === "") {
         this.fail("conversation.messages", "a message has no author.type");
         return false;
+      }
+      if (author.type !== "agent" && author.type !== "human") {
+        // 8.8 is a MUST on the agent, so this is a real breach and it is reported as one. But 8.9
+        // has either side treat a type it doesn't recognize as `agent` rather than refuse the
+        // message, so the rest of it is still read: whatever else is wrong with it is worth saying
+        // in the same run.
+        this.fail(
+          "conversation.messages",
+          `a message's author.type is ${JSON.stringify(author.type)}, and 8.8 defines only "agent" and "human"`,
+        );
       }
       if (!hasContent) {
         this.fail("conversation.messages", "a message has no content");
