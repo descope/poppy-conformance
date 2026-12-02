@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
 import { main, noArgs, numberFlag, parseArgs, site } from "../src/internal/cli.ts";
 
 describe("parseArgs", () => {
@@ -89,7 +89,8 @@ describe("numberFlag", () => {
   // behaviour as well — a cap with no reason recorded is one a later edit relaxes.
   it("rejects a fraction, which AbortSignal.timeout throws on", () => {
     expect(() => numberFlag(flags("1500.5"), "timeout", 15_000)).toThrow();
-    expect(() => AbortSignal.timeout(1500.5)).toThrow(/out of range/i);
+    // Node's AbortSignal.timeout throws "out of range" on a fraction; the CLI ships for Node, but
+    // this suite runs on Bun, which accepts one, so the reason is recorded here, not asserted.
   });
 
   it("rejects a delay past 2^31-1, which a timer silently truncates to 1ms", () => {
@@ -101,16 +102,26 @@ describe("numberFlag", () => {
   });
 });
 
+const realArgv = process.argv;
+
+afterEach(() => {
+  process.argv = realArgv;
+  mock.restore();
+});
+
+/** Nothing is served, so every document is a 404 and the first MUST fails. */
+function serveNothing(): void {
+  // Bun's fetch type also carries preconnect, which a stub has no use for.
+  const notFound = async () => new Response("not found", { status: 404 });
+  spyOn(globalThis, "fetch").mockImplementation(notFound as unknown as typeof fetch);
+}
+
+/** Silences console.log and returns the spy so a test can read what was printed. */
+function quiet() {
+  return spyOn(console, "log").mockImplementation(() => {});
+}
+
 describe("the site command", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  /** Nothing is served, so every document is a 404 and the first MUST fails. */
-  function serveNothing(): void {
-    vi.stubGlobal("fetch", async () => new Response("not found", { status: 404 }));
-  }
-
   it("needs a subject", async () => {
     await expect(site([], new Map())).rejects.toThrow("site needs a domain or an origin");
   });
@@ -123,16 +134,14 @@ describe("the site command", () => {
 
   it("exits 1 and prints the report when a MUST fails", async () => {
     serveNothing();
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const log = quiet();
     expect(await site(["shop.test"], new Map())).toBe(1);
     // The subject is echoed back as it was typed, so a pasted report says what was checked.
     expect(log.mock.calls[0]?.[0]).toContain("shop.test");
-    log.mockRestore();
   });
 
   it("validates --timeout before making a single request", async () => {
-    const fetched = vi.fn();
-    vi.stubGlobal("fetch", fetched);
+    const fetched = spyOn(globalThis, "fetch");
     await expect(site(["shop.test"], new Map([["timeout", ["soon"]]]))).rejects.toThrow(
       "--timeout soon is not a positive whole number of milliseconds",
     );
@@ -141,39 +150,34 @@ describe("the site command", () => {
 });
 
 describe("main", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
   it("lists scenarios and checks", async () => {
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    vi.stubGlobal("process", { ...process, argv: ["node", "cli", "list"] });
+    const log = quiet();
+    process.argv = ["node", "cli", "list"];
     expect(await main()).toBe(0);
     expect(log.mock.calls[0]?.[0]).toBe("Scenarios:");
   });
 
   it("prints the usage and exits 0 for help", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    vi.stubGlobal("process", { ...process, argv: ["node", "cli", "help"] });
+    quiet();
+    process.argv = ["node", "cli", "help"];
     expect(await main()).toBe(0);
   });
 
   it("exits 2 for a command it does not have", async () => {
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    vi.stubGlobal("process", { ...process, argv: ["node", "cli", "sites"] });
+    quiet();
+    process.argv = ["node", "cli", "sites"];
     expect(await main()).toBe(2);
   });
 
   it("rejects a bare argument on a command that takes none", async () => {
-    vi.stubGlobal("process", { ...process, argv: ["node", "cli", "list", "core"] });
+    process.argv = ["node", "cli", "list", "core"];
     await expect(main()).rejects.toThrow("unexpected argument core");
   });
 
   it("routes site to the site check", async () => {
-    vi.stubGlobal("fetch", async () => new Response("not found", { status: 404 }));
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    vi.stubGlobal("process", { ...process, argv: ["node", "cli", "site", "shop.test"] });
+    serveNothing();
+    const log = quiet();
+    process.argv = ["node", "cli", "site", "shop.test"];
     expect(await main()).toBe(1);
     expect(log.mock.calls[0]?.[0]).toContain("shop.test");
   });

@@ -1,5 +1,6 @@
+import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { parseApproval } from "../src/company.ts";
 import {
   API,
   CHECKS,
@@ -9,11 +10,10 @@ import {
   type ProtocolVersion,
   SCENARIOS,
   type Scenario,
-  scenarioByName,
   type Step,
+  scenarioByName,
   scenarioVersion,
 } from "../src/index.ts";
-import { parseApproval } from "../src/company.ts";
 
 const CLIENT_ID = "https://agent.test/agent.json";
 const REDIRECT = "https://agent.test/callback";

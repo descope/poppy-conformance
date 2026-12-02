@@ -44,10 +44,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint --deny-warnings",
-    "format": "oxfmt",
-    "format:check": "oxfmt --check",
-    "test": "vitest run",
+    "lint": "biome check --error-on-warnings",
+    "format": "biome check --write",
+    "test": "bun test",
     "conformance": "node src/cli.ts agent --command \"node examples/conformance-agent.ts\""
   },
   "dependencies": {
@@ -55,16 +54,14 @@
     "reflect-metadata": "0.2.2"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@descope/poppy": "file:vendor/descope-poppy-7d8c479.tgz",
+    "@types/bun": "1.4.5",
     "@types/node": "24.19.2",
-    "@vitest/coverage-v8": "5.1.0",
-    "oxfmt": "0.78.0",
-    "oxlint": "1.93.0",
-    "typescript": "7.0.2",
-    "vitest": "5.1.0"
+    "typescript": "7.0.2"
   },
   "engines": {
     "node": ">=22"
   },
-  "packageManager": "pnpm@11.28.11"
+  "packageManager": "bun@1.4.5"
 }

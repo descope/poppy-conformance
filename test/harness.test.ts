@@ -1,15 +1,15 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Harness } from "../src/harness.ts";
 import {
   applyBaseline,
   parseBaseline,
   SCENARIOS,
-  scenarioByName,
   type ScenarioResult,
+  scenarioByName,
   summarize,
 } from "../src/index.ts";
-import { Harness } from "../src/harness.ts";
 
 const SDK_AGENT = `node ${fileURLToPath(new URL("../examples/conformance-agent.ts", import.meta.url))}`;
 const PYTHON_AGENT = `python3 ${fileURLToPath(new URL("./fixtures/careless_agent.py", import.meta.url))}`;
@@ -29,7 +29,7 @@ function nodeUsesEnvProxy(): boolean {
   return major > 24 || (major === 24 && minor >= 5) || (major === 22 && minor >= 21);
 }
 
-describe.runIf(nodeUsesEnvProxy())("the harness", () => {
+describe.if(nodeUsesEnvProxy())("the harness", () => {
   const harness = new Harness();
   beforeAll(() => harness.start());
   afterAll(() => harness.stop());
@@ -52,7 +52,7 @@ describe.runIf(nodeUsesEnvProxy())("the harness", () => {
     ]);
   }, 120_000);
 
-  it.runIf(hasPython())(
+  it.if(hasPython())(
     "fails a careless agent written in Python",
     async () => {
       const names = ["discovery-domain", "signed-out", "session-ended-once"];
@@ -82,7 +82,7 @@ describe("the environment the harness gives an agent", () => {
     // From Node 24, NODE_USE_ENV_PROXY applies to node:http as well as fetch. With an empty
     // NO_PROXY, an agent talking to a helper process of its own had that traffic routed into this
     // proxy and recorded as a plain-HTTP failure — a failure about the harness, not the agent.
-    const environment = harness.environment(SCENARIOS[0]!);
+    const environment = harness.environment(scenarioByName("v10-signed-out"));
     expect(environment["NO_PROXY"]).toBe("127.0.0.1,localhost,::1");
     expect(environment["no_proxy"]).toBe(environment["NO_PROXY"]);
     expect(environment["NODE_USE_ENV_PROXY"]).toBe("1");

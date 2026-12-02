@@ -6,7 +6,6 @@ import { join } from "node:path";
 import tls from "node:tls";
 import "reflect-metadata";
 import * as x509 from "@peculiar/x509";
-import { clientMetadata, jwks } from "./internal/poppy.ts";
 import {
   ConformanceCompany,
   PRIVATE_HOST,
@@ -14,6 +13,7 @@ import {
   type ScenarioResult,
   scenarioResult,
 } from "./index.ts";
+import { clientMetadata, jwks } from "./internal/poppy.ts";
 
 /**
  * Runs an agent in any language against the conformance Company. The harness is an HTTPS proxy: the

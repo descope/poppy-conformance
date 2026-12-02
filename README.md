@@ -33,7 +33,7 @@ npx @descope/poppy-conformance agent --command "python my_agent.py" --scenario s
 npx @descope/poppy-conformance list
 ```
 
-The package isn't published to npm yet. Until it is, run `node src/cli.ts` from this repository after `pnpm install && pnpm run build`.
+The package isn't published to npm yet. Until it is, run `node src/cli.ts` from this repository after `bun install && bun run build`.
 
 ## Overview
 
@@ -279,13 +279,13 @@ example.com — 25 checks, 1 failing (0 MUST)
 ## Development
 
 ```bash
-pnpm install
-pnpm run test        # vitest, with coverage thresholds
-pnpm run lint        # oxlint
-pnpm run format      # oxfmt (run before format:check)
-pnpm run typecheck
-pnpm run build
-pnpm run conformance # the CLI against the reference agent in examples/
+bun install
+bun run test        # bun test, with a per-file coverage floor
+bun run lint        # biome: lint, format and import order
+bun run format      # biome, applying fixes
+bun run typecheck
+bun run build
+bun run conformance # the CLI, on Node, against the reference agent in examples/
 ```
 
 `@descope/poppy` is a **devDependency only** — the published package does not depend on the SDK it

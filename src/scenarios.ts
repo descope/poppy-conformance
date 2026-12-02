@@ -1,7 +1,7 @@
 import {
   API,
-  checkedVersion,
   type ConformanceCompany,
+  checkedVersion,
   MCP,
   PAGE,
   PRIVATE_HOST,

@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "bun:test";
 import { compatible, SUPPORTED_PROTOCOL_VERSIONS } from "../src/internal/poppy.ts";
 import {
   checkSite,
   formatSiteReport,
   NEWEST_VERSION,
-  siteExitCode,
   type SiteResult,
+  siteExitCode,
 } from "../src/site.ts";
 
 const ORIGIN = "https://shop.test";

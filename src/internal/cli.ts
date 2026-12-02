@@ -8,6 +8,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Harness } from "../harness.ts";
 import {
   applyBaseline,
   CHECKS,
@@ -21,7 +22,6 @@ import {
   siteExitCode,
   summarize,
 } from "../index.ts";
-import { Harness } from "../harness.ts";
 
 export const USAGE = `Usage:
   poppy-conformance list

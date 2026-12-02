@@ -13,6 +13,7 @@
  * writes — safe to point at a production domain.
  */
 
+import type { Level } from "./checks.ts";
 import {
   authorizationServerMetadataUrl,
   compatible,
@@ -24,7 +25,6 @@ import {
   SUPPORTED_PROTOCOL_VERSIONS,
   withoutTrailingSlashes,
 } from "./internal/poppy.ts";
-import type { Level } from "./checks.ts";
 
 /** One rule, checked against one site. */
 export interface SiteResult {
