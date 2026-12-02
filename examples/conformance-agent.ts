@@ -67,10 +67,10 @@ const agent = new PoppyAgent({
     kid: context.signing_key.kid,
   },
   redirectUri: context.redirect_uri,
-  // The Company lists Operations 2 and 3, and this declares the version the vendored SDK implements.
-  // Its `Approval` has no room for `approver`, which version 3 makes a MUST, so declaring 3 here
-  // would leave the approval steps with nothing to send. Flip it to "3" when an SDK that implements
-  // version 3 is vendored — `descope/poppy-agent#37`.
+  // The 0.4 and 1.0 Companies list Operations 2 and 3, and this declares the one the SDK implements.
+  // An agent declares a single version (spec 3.3), so declaring 3 means no approval is sent to the
+  // 0.3 Company, which offers only 2: the two sides share no version, and an approval neither agreed
+  // is not one to send. An agent that implements 2 declares 2 and approves there instead.
   extensions: { operations: { version: "3" } },
   // Web Bot Auth, so bot defenses can recognize the operator (spec 5.3). The key is made for this
   // run: a real agent publishes its public key in a key directory and keeps the private one.

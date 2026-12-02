@@ -135,9 +135,11 @@ async function testIdentity(): Promise<TestIdentity> {
         clientName: "Conformance Test Agent",
         jwksUri: `${AGENT_ORIGIN}/jwks.json`,
         redirectUris: [redirectUri],
-        // The test identity the harness serves when the agent brings none. Operations 2 is what the
-        // example agent implements; an agent that brings its own client_id declares its own.
-        extensions: { operations: { version: "2" } },
+        // The test identity the harness serves when the agent brings none, kept the same as the
+        // example agent's own declaration: on 0.3 the client metadata lists the extensions too, so
+        // the two disagreeing would make the Company read a version the agent never declares. An
+        // agent that brings its own client_id declares its own.
+        extensions: { operations: { version: "3" } },
       }),
       [`${AGENT_ORIGIN}/jwks.json`]: await jwks([
         { publicKey: pair.publicKey, kid: "conformance-1" },

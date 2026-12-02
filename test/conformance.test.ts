@@ -255,7 +255,40 @@ describe("conformance suite", () => {
       formatReport(report),
     ).toEqual(["operations.input-type"]);
     expect(report.passed).toBe(report.results.length - 1);
+    // An approval step that can't be carried out is recorded in `stepErrors` and nowhere else: no
+    // check fails, because `operations.approval` passes from the scenarios that did approve. So the
+    // two the agent can't do are named here rather than left to be discovered. It declares
+    // Operations 3, and the 0.3 Company offers only 2 (`src/company.ts`), so the two sides share no
+    // version and the SDK won't send an approval it hasn't agreed. The version 2 run below is what
+    // keeps that path tested; anything else appearing here is a step that stopped working.
+    expect(
+      report.scenarios.flatMap((s) =>
+        s.stepErrors
+          .filter(
+            (e) => e.startsWith("request_with_approval") || e.startsWith("converse_with_approval"),
+          )
+          .map((e) => `${s.scenario}: ${e.replace(/:.*$/s, "")}`),
+      ),
+    ).toEqual(["sign-in: request_with_approval", "conversation-approval: converse_with_approval"]);
     // The rate-limit scenario waits out a real Retry-After, so the suite outlives the 5s default.
+  }, 30_000);
+
+  it("sends a well-formed Operations 2 approval, which only a version 2 agent reaches", async () => {
+    // The default run declares Operations 3, which the 0.3 Company doesn't offer. Without this run
+    // nothing sends a version 2 approval at all, and `operations.approval` would be carried entirely
+    // by the 0.4 and 1.0 scenarios while the two 0.3 ones quietly approved nothing.
+    const { privateKey, agentFetch, operatorSignature } = await identity("2");
+    const report = await runConformance(
+      sdkFactory(privateKey, operatorSignature, { operationsVersion: "2" }),
+      { agentFetch, scenarios: ["sign-in", "conversation-approval"] },
+    );
+    const reached = Object.fromEntries(report.results.map((r) => [r.id, r.status]));
+    expect(reached["operations.approval"], formatReport(report)).toBe("pass");
+    // And both scenarios carried out every step, so the approvals really were sent.
+    expect(
+      report.scenarios.map((s) => `${s.scenario}: ${s.stepErrors.join("; ")}`),
+      formatReport(report),
+    ).toEqual(["sign-in: ", "conversation-approval: "]);
   }, 30_000);
 
   it("passes an agent that declares Operations 3 on the version 3 checks", async () => {
