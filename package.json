@@ -1,6 +1,6 @@
 {
   "name": "@descope/poppy-conformance",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "Conformance tests for the Personal Agent Protocol (Poppy): a strict mock Company that holds a Personal Agent in any language to the spec, and a checker that walks a real Company's discovery chain.",
   "keywords": [
     "conformance",
