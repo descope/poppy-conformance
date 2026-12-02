@@ -286,6 +286,7 @@ bun run format      # biome, applying fixes
 bun run typecheck
 bun run build
 bun run conformance # the CLI, on Node, against the reference agent in examples/
+uvx zizmor .        # audits the workflows and action.yml, as CI does
 ```
 
 `@descope/poppy` is a **devDependency only** — the published package does not depend on the SDK it
