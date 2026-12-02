@@ -55,7 +55,7 @@
     "reflect-metadata": "0.2.2"
   },
   "devDependencies": {
-    "@descope/poppy": "file:vendor/descope-poppy-7d8c479.tgz",
+    "@descope/poppy-agent": "file:vendor/descope-poppy-agent-0044fdb.tgz",
     "@types/node": "24.19.2",
     "@vitest/coverage-v8": "5.1.0",
     "oxfmt": "0.78.0",

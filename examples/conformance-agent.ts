@@ -16,7 +16,7 @@ import {
   PoppyError,
   type PoppyUser,
   type Session,
-} from "@descope/poppy";
+} from "@descope/poppy-agent";
 
 type Step =
   | { action: "discover"; website: string }
@@ -67,11 +67,11 @@ const agent = new PoppyAgent({
     kid: context.signing_key.kid,
   },
   redirectUri: context.redirect_uri,
-  // The Company lists Operations 2 and 3, and this declares the version the vendored SDK implements.
-  // Its `Approval` has no room for `approver`, which version 3 makes a MUST, so declaring 3 here
-  // would leave the approval steps with nothing to send. Flip it to "3" when an SDK that implements
-  // version 3 is vendored — `descope/poppy-agent#37`.
-  extensions: { operations: { version: "2" } },
+  // The 0.4 and 1.0 Companies list Operations 2 and 3, and this declares the one the SDK implements.
+  // An agent declares a single version (spec 3.3), so declaring 3 means no approval is sent to the
+  // 0.3 Company, which offers only 2: the two sides share no version, and an approval neither agreed
+  // is not one to send. An agent that implements 2 declares 2 and approves there instead.
+  extensions: { operations: { version: "3" } },
   // Web Bot Auth, so bot defenses can recognize the operator (spec 5.3). The key is made for this
   // run: a real agent publishes its public key in a key directory and keeps the private one.
   operatorSignature: await (async () => {
@@ -260,7 +260,7 @@ async function run(step: Step): Promise<void> {
       if (operation === undefined) throw new Error("the Company Agent asked for no approval");
       await conversation.send({
         text: "The user approved this.",
-        approval: approvalFor(operation),
+        approval: approvalFor(operation, { approver: "user", inputType: "tap" }),
       });
       return;
     }
@@ -276,7 +276,10 @@ async function run(step: Step): Promise<void> {
       await refused.body?.cancel();
       if (operation === undefined) return;
       // The conformance suite stands in for the User, who approves.
-      const approved = await s.fetch(target.url, { ...init, approval: approvalFor(operation) });
+      const approved = await s.fetch(target.url, {
+        ...init,
+        approval: approvalFor(operation, { approver: "user", inputType: "tap" }),
+      });
       await approved.body?.cancel();
       return;
     }

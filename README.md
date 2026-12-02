@@ -223,7 +223,7 @@ Not covered yet: Mediated Sign-In, streaming conversations, and rules about what
 
 ## Integrating with your SDK
 
-1. **Write an everything-agent.** A small program that reads `POPPY_CONFORMANCE_CONTEXT` and carries out each step with your SDK's public API. The reference one, built on `@descope/poppy`, is [`examples/conformance-agent.ts`](examples/conformance-agent.ts), about a hundred lines. A test identity is in the context, so your agent doesn't need a published one.
+1. **Write an everything-agent.** A small program that reads `POPPY_CONFORMANCE_CONTEXT` and carries out each step with your SDK's public API. The reference one, built on `@descope/poppy-agent`, is [`examples/conformance-agent.ts`](examples/conformance-agent.ts), about a hundred lines. A test identity is in the context, so your agent doesn't need a published one.
 2. **Make sure your HTTP client uses the proxy and CA.** Python's `requests` and `httpx`, Go's `net/http`, and curl read the variables above by default. Node's `fetch` needs Node 22.21 or 24.5 and later, and reads them with `NODE_USE_ENV_PROXY=1`, which the harness sets.
 3. **Run it, and baseline what fails.** Commit the baseline, and run the suite in CI with the GitHub Action. Remove entries as you fix them. The run fails when you forget.
 
@@ -288,15 +288,19 @@ pnpm run build
 pnpm run conformance # the CLI against the reference agent in examples/
 ```
 
-`@descope/poppy` is a **devDependency only** — the published package does not depend on the SDK it
-tests. It is used by `test/conformance.test.ts` and `examples/conformance-agent.ts`, which need a
-real Personal Agent to drive. Until the SDK is on npm it is pinned to
-`vendor/descope-poppy-7d8c479.tgz`, built from `descope/poppy-js` at commit `7d8c479`:
+`@descope/poppy-agent` is a **devDependency only** — the published package does not depend on the
+SDK it tests. It is used by `test/conformance.test.ts` and `examples/conformance-agent.ts`, which
+need a real Personal Agent to drive. Until the SDK is on npm it is pinned to
+`vendor/descope-poppy-agent-0044fdb.tgz`, built from `descope/poppy-agent` at commit `0044fdb`:
 
 ```bash
-git clone https://github.com/descope/poppy-js && cd poppy-js && git checkout 7d8c479
+git clone https://github.com/descope/poppy-agent && cd poppy-agent && git checkout 0044fdb
 pnpm install && pnpm run build && pnpm pack
 ```
 
-When `@descope/poppy` is published, replace that one line in `package.json` with a version range and
-delete `vendor/`.
+Revendoring means packing a newer commit, dropping the tarball in `vendor/`, pointing that one line
+in `package.json` at it and deleting the old one. The commit belongs in the filename and here, so a
+reader can tell which SDK the suite was last run against.
+
+When `@descope/poppy-agent` is published, replace that line with a version range and delete
+`vendor/`.

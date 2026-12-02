@@ -23,33 +23,19 @@ import {
   type PoppyUser,
   type Session,
   SUPPORTED_PROTOCOL_VERSIONS,
-} from "@descope/poppy";
+} from "@descope/poppy-agent";
 
 const CLIENT_ID = "https://agent.test/agent.json";
 
+/** The Operations version this SDK implements, and the one the end-to-end runs below declare. */
+const SDK_OPERATIONS_VERSION = "3";
+
 /**
- * The Operations version this SDK implements. Version 3 made `approver` a MUST and added declines
- * (Operations 2, 6); the vendored build predates it, so the end-to-end runs below declare 2 and the
- * version 3 checks are reached by `v3Factory`, which serializes the approval itself. Revendoring an
- * SDK that implements 3 is what replaces that — `descope/poppy-agent#37`.
+ * How the conformance suite approves, standing in for the User. `approver` is version 3's MUST and
+ * `input_type` is what a User's tap looks like, which only a user approval may carry (Operations 6).
+ * The SDK writes the header from this, so what the Company reads is what the SDK produces.
  */
-const SDK_OPERATIONS_VERSION = "2";
-
-/** The checks only a version 3 agent reaches, which the vendored version 2 SDK leaves untouched. */
-const OPERATIONS_V3_CHECKS = [
-  "operations.approver",
-  "operations.input-type",
-  "operations.approved-at",
-  "operations.decline",
-];
-
-/** A well-formed version 3 user approval: `approver` is the MUST, `approved_at` an Integer (6). */
-function defaultApprovalHeader(operation: { operationId: string; revision: string }): string {
-  return (
-    `operation_id="${operation.operationId}", revision="${operation.revision}", ` +
-    `approver="user", approved_at=${Math.floor(Date.now() / 1000)}, input_type="tap"`
-  );
-}
+const APPROVED_BY_USER = { approver: "user", inputType: "tap" } as const;
 
 /** Serves the agent's client metadata and key set, as its own web server would. */
 async function identity(operationsVersion: string = SDK_OPERATIONS_VERSION) {
@@ -226,7 +212,7 @@ function sdkFactory(
         // The User approved; the approval travels in the message's extensions (spec 8.4).
         await conversation.send({
           text: "The user approved this.",
-          approval: approvalFor(operation),
+          approval: approvalFor(operation, APPROVED_BY_USER),
         });
       },
       async requestWithApproval(url, init) {
@@ -234,14 +220,15 @@ function sdkFactory(
         const refused = await s.fetch(url, init);
         const operation = await operationFromResponse(refused);
         if (operation === undefined) return refused.status;
-        // Version 3 says how the operation was approved and when, which this SDK's `Approval` has no
-        // room for, so the header is written here instead (Operations 6). Everything else — the
-        // Session, the token, the extension declaration — is still the SDK's.
-        const header = options.approvalHeader ?? defaultApprovalHeader;
+        // A well-formed approval is the SDK's to write, header and all. Only a test that sends one
+        // version 3 forbids writes the header itself, since the SDK's types rule those out.
         const send = () =>
-          operationsVersion === "3" || options.approvalHeader !== undefined
-            ? s.fetch(url, { ...init, headers: { "poppy-approval": header(operation) } })
-            : s.fetch(url, { ...init, approval: approvalFor(operation) });
+          options.approvalHeader === undefined
+            ? s.fetch(url, { ...init, approval: approvalFor(operation, APPROVED_BY_USER) })
+            : s.fetch(url, {
+                ...init,
+                headers: { "poppy-approval": options.approvalHeader(operation) },
+              });
         const approved = await send();
         await approved.body?.cancel();
         if (options.resendApproval === true) (await send()).body?.cancel();
@@ -255,18 +242,53 @@ describe("conformance suite", () => {
   it("passes this SDK on every check", async () => {
     const { privateKey, agentFetch, operatorSignature } = await identity();
     const report = await runConformance(sdkFactory(privateKey, operatorSignature), { agentFetch });
-    const failed = report.results.filter((r) => r.status !== "pass");
-    // Nothing fails, and the only checks left untouched are the ones this SDK's Operations version
-    // can't reach. The next test reaches them with an agent that declares version 3.
-    expect(failed, formatReport(report)).toEqual(
-      failed.filter((r) => OPERATIONS_V3_CHECKS.includes(r.id)),
-    );
+    // Nothing fails. The SDK implements the version the suite serves, so a full run now reaches
+    // every check but one: `operations.input-type` gets a verdict only on an agent approval
+    // (Operations 6), and no scenario asks the agent to approve on its own authority. That is a gap
+    // in the scenarios, not in this SDK, and naming it here keeps it from spreading quietly.
     expect(
       report.results.filter((r) => r.status === "fail"),
       formatReport(report),
     ).toEqual([]);
-    expect(report.passed).toBe(report.results.length - OPERATIONS_V3_CHECKS.length);
+    expect(
+      report.results.filter((r) => r.status !== "pass").map((r) => r.id),
+      formatReport(report),
+    ).toEqual(["operations.input-type"]);
+    expect(report.passed).toBe(report.results.length - 1);
+    // An approval step that can't be carried out is recorded in `stepErrors` and nowhere else: no
+    // check fails, because `operations.approval` passes from the scenarios that did approve. So the
+    // two the agent can't do are named here rather than left to be discovered. It declares
+    // Operations 3, and the 0.3 Company offers only 2 (`src/company.ts`), so the two sides share no
+    // version and the SDK won't send an approval it hasn't agreed. The version 2 run below is what
+    // keeps that path tested; anything else appearing here is a step that stopped working.
+    expect(
+      report.scenarios.flatMap((s) =>
+        s.stepErrors
+          .filter(
+            (e) => e.startsWith("request_with_approval") || e.startsWith("converse_with_approval"),
+          )
+          .map((e) => `${s.scenario}: ${e.replace(/:.*$/s, "")}`),
+      ),
+    ).toEqual(["sign-in: request_with_approval", "conversation-approval: converse_with_approval"]);
     // The rate-limit scenario waits out a real Retry-After, so the suite outlives the 5s default.
+  }, 30_000);
+
+  it("sends a well-formed Operations 2 approval, which only a version 2 agent reaches", async () => {
+    // The default run declares Operations 3, which the 0.3 Company doesn't offer. Without this run
+    // nothing sends a version 2 approval at all, and `operations.approval` would be carried entirely
+    // by the 0.4 and 1.0 scenarios while the two 0.3 ones quietly approved nothing.
+    const { privateKey, agentFetch, operatorSignature } = await identity("2");
+    const report = await runConformance(
+      sdkFactory(privateKey, operatorSignature, { operationsVersion: "2" }),
+      { agentFetch, scenarios: ["sign-in", "conversation-approval"] },
+    );
+    const reached = Object.fromEntries(report.results.map((r) => [r.id, r.status]));
+    expect(reached["operations.approval"], formatReport(report)).toBe("pass");
+    // And both scenarios carried out every step, so the approvals really were sent.
+    expect(
+      report.scenarios.map((s) => `${s.scenario}: ${s.stepErrors.join("; ")}`),
+      formatReport(report),
+    ).toEqual(["sign-in: ", "conversation-approval: "]);
   }, 30_000);
 
   it("passes an agent that declares Operations 3 on the version 3 checks", async () => {
