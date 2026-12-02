@@ -95,6 +95,11 @@ interface SdkOptions {
   approvalHeader?: (operation: { operationId: string; revision: string }) => string;
   /** Sends the approval a second time, which a decline makes a MUST NOT (Operations 6). */
   resendApproval?: boolean;
+  /**
+   * Sends one message with this `author.type` and no content. The SDK can't be made to send it:
+   * `parseAuthor` maps a type it doesn't recognize to `agent` (spec 8.9), so this goes out raw.
+   */
+  rawAuthorType?: string;
 }
 
 function sdkFactory(
@@ -138,8 +143,26 @@ function sdkFactory(
         await ready().user.signOut();
       },
       async converse(text) {
-        const { conversation } = await ready().session.conversations().start({ text });
-        await conversation.send({ text: "Thanks" });
+        const { session } = ready();
+        const conversations = session.conversations();
+        const { conversation } = await conversations.start({ text });
+        if (options.rawAuthorType === undefined) await conversation.send({ text: "Thanks" });
+        else {
+          // No content either, so the run shows whether the Company read past the author and found
+          // the second problem, or stopped at the first.
+          const response = await session.fetch(
+            `${conversations.endpoint}/${conversation.id}/messages`,
+            {
+              method: "POST",
+              headers: { accept: "application/json", "content-type": "application/json" },
+              body: JSON.stringify({
+                id: "msg-undefined-author-type",
+                message: { author: { type: options.rawAuthorType } },
+              }),
+            },
+          );
+          await response.body?.cancel();
+        }
         await conversation.readAll();
       },
       async taskCoverage() {
@@ -485,6 +508,34 @@ describe("the Operations 3 checks", () => {
     const results = await failing({}, ["v10-operations-not-shared"]);
     expect(results["operations.approval"]).toBeUndefined();
     expect(results["operations.approver"]).toBeUndefined();
+  });
+});
+
+describe("an author.type 8.8 doesn't define", () => {
+  /** Runs the 1.0 conversation scenario with one message whose author.type is neither of the two. */
+  async function messageDetails(): Promise<string[] | undefined> {
+    const { privateKey, agentFetch, operatorSignature } = await identity();
+    const report = await runConformance(
+      sdkFactory(privateKey, operatorSignature, { rawAuthorType: "service" }),
+      { agentFetch, scenarios: ["v10-signed-out"] },
+    );
+    return report.results.find((r) => r.id === "conversation.messages")?.details;
+  }
+
+  it("names the value it got, rather than reporting the message as having none", async () => {
+    // 8.8 defines only "agent" and "human", so a third value is a real breach and is reported as
+    // one. But "a message has no author.type" is not what happened: it sends whoever reads the
+    // report looking for a field that is absent, rather than at the value they sent.
+    expect(await messageDetails()).toContainEqual(
+      expect.stringContaining('author.type is "service"'),
+    );
+  });
+
+  it("reads the rest of the message rather than abandoning it at the author", async () => {
+    // 8.9 has either side treat an author.type it doesn't recognize as `agent` rather than refuse
+    // the message. This one also has no content, which is reported only if the Company read on --
+    // so one run names everything wrong with the message instead of just the first thing.
+    expect(await messageDetails()).toContainEqual(expect.stringContaining("has no content"));
   });
 });
 
