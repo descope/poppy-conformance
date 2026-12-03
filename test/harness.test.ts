@@ -23,9 +23,13 @@ function hasPython(): boolean {
   }
 }
 
-/** Node's fetch honors HTTPS_PROXY with NODE_USE_ENV_PROXY from 22.21 and 24.5. */
+/**
+ * Node's fetch honors HTTPS_PROXY with NODE_USE_ENV_PROXY from 22.21 and 24.5. Asks the `node` the
+ * harness spawns, not this runtime: under Bun, process.versions.node is the version Bun emulates.
+ */
 function nodeUsesEnvProxy(): boolean {
-  const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
+  const version = execFileSync("node", ["--version"], { encoding: "utf8" });
+  const [major = 0, minor = 0] = version.trim().slice(1).split(".").map(Number);
   return major > 24 || (major === 24 && minor >= 5) || (major === 22 && minor >= 21);
 }
 
