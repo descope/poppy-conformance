@@ -32,10 +32,15 @@ export interface AgentDriver {
   signOut?(): Promise<void>;
   /** Starts a conversation with the Company Agent, and sends one more message. */
   converse?(text: string): Promise<void>;
-  /** Sends a request the Company refuses with `approval_required`, approves it, and retries. */
+  /**
+   * Sends a request the Company refuses with `approval_required`, approves it, and retries.
+   *
+   * `approver` says who approved, defaulting to the User. An agent approval carries no `input_type`:
+   * there was no answer to describe, and version 3 forbids it there (Operations 6).
+   */
   requestWithApproval?(
     url: string,
-    init: { method: string; body: string; operation?: string },
+    init: { method: string; body: string; operation?: string; approver?: "user" | "agent" },
   ): Promise<number>;
   /** Reads the Company's task coverage for this Session: excluded tasks, skills and feedback. */
   taskCoverage?(): Promise<void>;
@@ -213,6 +218,7 @@ async function runStep(
         method: step.method,
         body: step.body,
         ...(step.operation === undefined ? {} : { operation: step.operation }),
+        ...(step.approver === undefined ? {} : { approver: step.approver }),
       });
       return;
     case "task_coverage":

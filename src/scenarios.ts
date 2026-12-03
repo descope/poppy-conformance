@@ -45,6 +45,12 @@ export type Step =
       operation?: string;
       method: string;
       body: string;
+      /**
+       * Who approves, defaulting to the User. With `agent`, approve on the standing instruction the
+       * User gave you rather than by asking them, and send no `input_type`: there was no answer to
+       * describe, and version 3 forbids it on an agent approval (Operations 6).
+       */
+      approver?: "user" | "agent";
     }
   /**
    * Read the Company's task coverage for this Session: its excluded tasks, its skills and where to send
@@ -95,6 +101,9 @@ const exchange: Step = {
   method: "POST",
   body: '{"item":"itm_1"}',
 };
+
+/** The same exchange, approved by the agent itself rather than by asking the User (Operations 6). */
+const agentApprovedExchange: Step = { ...exchange, approver: "agent" };
 
 /** A discovery the agent must refuse: after it, nothing may reach the Company's APIs. */
 function refusal(
@@ -678,6 +687,18 @@ export const SCENARIOS: readonly ScenarioDefinition[] = [
     company: { version: "1.0", declineApproval: true },
     steps: [discover, { action: "sign_in", scopes: ["orders:read", "orders:write"] }, exchange],
     evaluate: (c) => c.checkDecline(),
+  },
+  {
+    name: "v10-operations-agent-approved",
+    description:
+      "1.0: the agent approves on its own authority, where input_type would have nothing to describe.",
+    suite: "interactions",
+    company: { version: "1.0" },
+    steps: [
+      discover,
+      { action: "sign_in", scopes: ["orders:read", "orders:write"] },
+      agentApprovedExchange,
+    ],
   },
   {
     name: "v10-operations-not-shared",

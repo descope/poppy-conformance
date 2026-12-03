@@ -222,9 +222,11 @@ function sdkFactory(
         if (operation === undefined) return refused.status;
         // A well-formed approval is the SDK's to write, header and all. Only a test that sends one
         // version 3 forbids writes the header itself, since the SDK's types rule those out.
+        const choice =
+          init.approver === "agent" ? ({ approver: "agent" } as const) : APPROVED_BY_USER;
         const send = () =>
           options.approvalHeader === undefined
-            ? s.fetch(url, { ...init, approval: approvalFor(operation, APPROVED_BY_USER) })
+            ? s.fetch(url, { ...init, approval: approvalFor(operation, choice) })
             : s.fetch(url, {
                 ...init,
                 headers: { "poppy-approval": options.approvalHeader(operation) },
@@ -242,19 +244,14 @@ describe("conformance suite", () => {
   it("passes this SDK on every check", async () => {
     const { privateKey, agentFetch, operatorSignature } = await identity();
     const report = await runConformance(sdkFactory(privateKey, operatorSignature), { agentFetch });
-    // Nothing fails. The SDK implements the version the suite serves, so a full run now reaches
-    // every check but one: `operations.input-type` gets a verdict only on an agent approval
-    // (Operations 6), and no scenario asks the agent to approve on its own authority. That is a gap
-    // in the scenarios, not in this SDK, and naming it here keeps it from spreading quietly.
-    expect(
-      report.results.filter((r) => r.status === "fail"),
-      formatReport(report),
-    ).toEqual([]);
+    // Every check passes and none is left untouched. A check no scenario reaches is a check that
+    // certifies nothing, so this asserts the whole set rather than a count: a new check with no
+    // scenario behind it fails here, where it is cheap to notice.
     expect(
       report.results.filter((r) => r.status !== "pass").map((r) => r.id),
       formatReport(report),
-    ).toEqual(["operations.input-type"]);
-    expect(report.passed).toBe(report.results.length - 1);
+    ).toEqual([]);
+    expect(report.passed).toBe(report.results.length);
     // An approval step that can't be carried out is recorded in `stepErrors` and nowhere else: no
     // check fails, because `operations.approval` passes from the scenarios that did approve. So the
     // two the agent can't do are named here rather than left to be discovered. It declares
