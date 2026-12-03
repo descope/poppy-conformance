@@ -88,10 +88,12 @@ it("stops while an agent still holds a tunnel open", async () => {
   const tunnel = connect(Number(proxy.port), proxy.hostname);
   tunnel.write("CONNECT shop.test:443 HTTP/1.1\r\nHost: shop.test:443\r\n\r\n");
   await once(tunnel, "data");
+  // Listen first: over loopback the client can see the close before stop() resolves.
+  const closed = once(tunnel, "close");
   // Before the fix this never resolved, and the test failed on its timeout.
   await harness.stop();
   // The proxy ended the tunnel rather than leaving the agent's side open.
-  await once(tunnel, "close");
+  await closed;
 });
 
 describe("the environment the harness gives an agent", () => {
