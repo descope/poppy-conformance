@@ -7,5 +7,6 @@ coverage = true
 coveragePathIgnorePatterns = ["test/**", "examples/**", "node_modules/**"]
 # Bun checks this per file, not over the total. ponytail: a floor just under the least-covered
 # file today (src/internal/cli.ts, whose main() paths run in a child process); raise as tests grow.
-# No function floor: Bun reports 0% functions for src/checks.ts at 99% lines.
-coverageThreshold = { lines = 0.45 }
+# functions = 0 must be explicit, since Bun applies a function floor when only lines is set: it
+# reports 0% functions for src/checks.ts at 99% lines, which would fail every run.
+coverageThreshold = { lines = 0.45, functions = 0 }
