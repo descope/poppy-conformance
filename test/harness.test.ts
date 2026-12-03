@@ -1,15 +1,17 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Harness } from "../src/harness.ts";
 import {
   applyBaseline,
   parseBaseline,
   SCENARIOS,
-  scenarioByName,
   type ScenarioResult,
+  scenarioByName,
   summarize,
 } from "../src/index.ts";
-import { Harness } from "../src/harness.ts";
 
 const SDK_AGENT = `node ${fileURLToPath(new URL("../examples/conformance-agent.ts", import.meta.url))}`;
 const PYTHON_AGENT = `python3 ${fileURLToPath(new URL("./fixtures/careless_agent.py", import.meta.url))}`;
@@ -23,13 +25,17 @@ function hasPython(): boolean {
   }
 }
 
-/** Node's fetch honors HTTPS_PROXY with NODE_USE_ENV_PROXY from 22.21 and 24.5. */
+/**
+ * Node's fetch honors HTTPS_PROXY with NODE_USE_ENV_PROXY from 22.21 and 24.5. Asks the `node` the
+ * harness spawns, not this runtime: under Bun, process.versions.node is the version Bun emulates.
+ */
 function nodeUsesEnvProxy(): boolean {
-  const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
+  const version = execFileSync("node", ["--version"], { encoding: "utf8" });
+  const [major = 0, minor = 0] = version.trim().slice(1).split(".").map(Number);
   return major > 24 || (major === 24 && minor >= 5) || (major === 22 && minor >= 21);
 }
 
-describe.runIf(nodeUsesEnvProxy())("the harness", () => {
+describe.if(nodeUsesEnvProxy())("the harness", () => {
   const harness = new Harness();
   beforeAll(() => harness.start());
   afterAll(() => harness.stop());
@@ -52,7 +58,7 @@ describe.runIf(nodeUsesEnvProxy())("the harness", () => {
     ]);
   }, 120_000);
 
-  it.runIf(hasPython())(
+  it.if(hasPython())(
     "fails a careless agent written in Python",
     async () => {
       const names = ["discovery-domain", "signed-out", "session-ended-once"];
@@ -73,6 +79,23 @@ describe.runIf(nodeUsesEnvProxy())("the harness", () => {
   );
 });
 
+it("stops while an agent still holds a tunnel open", async () => {
+  // A CONNECT tunnel leaves the proxy's connection tracking, so close() alone waited on it, and a
+  // keep-alive connection an agent left behind hung the test run's teardown.
+  const harness = new Harness();
+  await harness.start();
+  const proxy = new URL(harness.environment(scenarioByName("v10-signed-out"))["HTTPS_PROXY"] ?? "");
+  const tunnel = connect(Number(proxy.port), proxy.hostname);
+  tunnel.write("CONNECT shop.test:443 HTTP/1.1\r\nHost: shop.test:443\r\n\r\n");
+  await once(tunnel, "data");
+  // Listen first: over loopback the client can see the close before stop() resolves.
+  const closed = once(tunnel, "close");
+  // Before the fix this never resolved, and the test failed on its timeout.
+  await harness.stop();
+  // The proxy ended the tunnel rather than leaving the agent's side open.
+  await closed;
+});
+
 describe("the environment the harness gives an agent", () => {
   const harness = new Harness();
   beforeAll(() => harness.start());
@@ -82,7 +105,7 @@ describe("the environment the harness gives an agent", () => {
     // From Node 24, NODE_USE_ENV_PROXY applies to node:http as well as fetch. With an empty
     // NO_PROXY, an agent talking to a helper process of its own had that traffic routed into this
     // proxy and recorded as a plain-HTTP failure — a failure about the harness, not the agent.
-    const environment = harness.environment(SCENARIOS[0]!);
+    const environment = harness.environment(scenarioByName("v10-signed-out"));
     expect(environment["NO_PROXY"]).toBe("127.0.0.1,localhost,::1");
     expect(environment["no_proxy"]).toBe(environment["NO_PROXY"]);
     expect(environment["NODE_USE_ENV_PROXY"]).toBe("1");

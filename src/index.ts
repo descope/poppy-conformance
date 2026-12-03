@@ -1,7 +1,8 @@
-export { applyBaseline, parseBaseline } from "./baseline.ts";
 export type { Baseline, BaselineOutcome } from "./baseline.ts";
-export { CHECKS, checkById } from "./checks.ts";
+export { applyBaseline, parseBaseline } from "./baseline.ts";
 export type { Check, Level } from "./checks.ts";
+export { CHECKS, checkById } from "./checks.ts";
+export type { ProtocolVersion, Scenario } from "./company.ts";
 export {
   API,
   CONVERSATIONS,
@@ -12,8 +13,6 @@ export {
   ORIGIN,
   PRIVATE_HOST,
 } from "./company.ts";
-export type { ProtocolVersion, Scenario } from "./company.ts";
-export { formatReport, runConformance, scenarioResult, summarize } from "./run.ts";
 export type {
   AgentDriver,
   AgentFactory,
@@ -24,7 +23,8 @@ export type {
   ScenarioCheck,
   ScenarioResult,
 } from "./run.ts";
-export { SCENARIOS, scenarioByName, scenarioVersion } from "./scenarios.ts";
+export { formatReport, runConformance, scenarioResult, summarize } from "./run.ts";
 export type { ScenarioDefinition, Step, Suite } from "./scenarios.ts";
-export { checkSite, formatSiteReport, siteExitCode } from "./site.ts";
+export { SCENARIOS, scenarioByName, scenarioVersion } from "./scenarios.ts";
 export type { SiteCheckOptions, SiteResult } from "./site.ts";
+export { checkSite, formatSiteReport, siteExitCode } from "./site.ts";

@@ -293,7 +293,10 @@ export function parseApproval(header: string): Map<string, ApprovalMember> | und
       at++;
       skip(" ");
       if (take(SF_KEY) === undefined) return false;
-      if (header[at] === "=" && (at++, readItem() === undefined)) return false;
+      if (header[at] === "=") {
+        at++;
+        if (readItem() === undefined) return false;
+      }
     }
     return true;
   };

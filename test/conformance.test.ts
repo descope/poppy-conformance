@@ -1,29 +1,30 @@
-import { describe, expect, it } from "vitest";
-import {
-  type AgentFactory,
-  formatReport,
-  runConformance,
-  SCENARIOS,
-  scenarioResult,
-  type ScenarioResult,
-  scenarioVersion,
-  summarize,
-} from "../src/index.ts";
-import { BROWSER_SESSION } from "../src/company.ts";
-import { ConformanceCompany, type Scenario } from "../src/index.ts";
+import { describe, expect, it } from "bun:test";
 import {
   approvalFor,
   clientMetadata,
   jwks,
+  type OperatorSignatureOptions,
   operationFromResponse,
   operatorKeyId,
-  type OperatorSignatureOptions,
   PoppyAgent,
   PoppyError,
   type PoppyUser,
   type Session,
   SUPPORTED_PROTOCOL_VERSIONS,
 } from "@descope/poppy";
+import { BROWSER_SESSION } from "../src/company.ts";
+import {
+  type AgentFactory,
+  ConformanceCompany,
+  formatReport,
+  runConformance,
+  SCENARIOS,
+  type Scenario,
+  type ScenarioResult,
+  scenarioResult,
+  scenarioVersion,
+  summarize,
+} from "../src/index.ts";
 
 const CLIENT_ID = "https://agent.test/agent.json";
 
@@ -615,6 +616,6 @@ describe("the version a scenario holds the agent to", () => {
       stepErrors: [],
       checks: [{ id: "session.header", status: "pass" as const, details: [] }],
     }));
-    expect(summarize([results[1]!]).protocolVersions).toEqual(["0.3"]);
+    expect(summarize(results.slice(1, 2)).protocolVersions).toEqual(["0.3"]);
   });
 });
