@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { connect } from "node:net";
 import { fileURLToPath } from "node:url";
 import { Harness } from "../src/harness.ts";
 import {
@@ -75,6 +77,21 @@ describe.if(nodeUsesEnvProxy())("the harness", () => {
     },
     60_000,
   );
+});
+
+it("stops while an agent still holds a tunnel open", async () => {
+  // A CONNECT tunnel leaves the proxy's connection tracking, so close() alone waited on it, and a
+  // keep-alive connection an agent left behind hung the test run's teardown.
+  const harness = new Harness();
+  await harness.start();
+  const proxy = new URL(harness.environment(scenarioByName("v10-signed-out"))["HTTPS_PROXY"] ?? "");
+  const tunnel = connect(Number(proxy.port), proxy.hostname);
+  tunnel.write("CONNECT shop.test:443 HTTP/1.1\r\nHost: shop.test:443\r\n\r\n");
+  await once(tunnel, "data");
+  // Before the fix this never resolved, and the test failed on its timeout.
+  await harness.stop();
+  // The proxy ended the tunnel rather than leaving the agent's side open.
+  await once(tunnel, "close");
 });
 
 describe("the environment the harness gives an agent", () => {

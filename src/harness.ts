@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import tls from "node:tls";
@@ -189,6 +190,8 @@ export class Harness {
   #company: ConformanceCompany | undefined;
   #identity: TestIdentity | undefined;
   #proxy: http.Server | undefined;
+  /** CONNECT tunnels leave the server's connection tracking, so stop() ends them itself. */
+  readonly #tunnels = new Set<Socket>();
   #caFile = "";
   #port = 0;
 
@@ -211,8 +214,10 @@ export class Harness {
       this.#company?.fail("http.redirects", `sent a plain HTTP request to ${req.url ?? ""}`);
       res.writeHead(400).end();
     });
-    proxy.on("connect", (req, socket: import("node:net").Socket, head) => {
+    proxy.on("connect", (req, socket: Socket, head) => {
       const target = req.url ?? "";
+      this.#tunnels.add(socket);
+      socket.once("close", () => this.#tunnels.delete(socket));
       socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       const secure = new tls.TLSSocket(socket, { isServer: true, secureContext });
       if (head.length > 0) secure.unshift(head);
@@ -227,6 +232,7 @@ export class Harness {
 
   async stop(): Promise<void> {
     await new Promise<void>((resolve) => {
+      for (const socket of this.#tunnels) socket.destroy();
       this.#proxy?.closeAllConnections();
       this.#proxy?.close(() => resolve());
     });
